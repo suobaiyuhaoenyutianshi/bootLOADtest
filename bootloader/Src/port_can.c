@@ -20,6 +20,11 @@
  *   PA11 = CAN1_RX（输入浮空）
  *   PA12 = CAN1_TX（复用推挽）
  *   外接收发器 + 120 Ω 终端 + 共地，至少两个节点才能 ACK。
+ *
+ * 逻辑主线：
+ *   CAN1 RX0 中断 -> HAL_CAN_RxFifo0MsgPendingCallback() 把 8 字节翻成
+ *   BootFrame -> 软件 8 帧环形缓冲 -> BootCore_Task() 调 Poll() 取走
+ *   -> BootCore_SendAck() 调 Send() 拆回 8 字节 CAN 帧发回上位机。
  */
 
 #include "boot_port.h"
@@ -40,11 +45,26 @@ static BootFrame s_ring[CAN_RX_RING_SIZE];
 static volatile uint8_t s_head;
 static volatile uint8_t s_tail;
 
+/* 可见性说明（为什么 head/tail 必须 volatile）：
+ *   - s_head 只由 CAN 中断（HAL_CAN_RxFifo0MsgPendingCallback）写，
+ *     主循环通过 CanRingPop() 读；不 volatile 时编译器可能把旧值缓存在
+ *     寄存器，主循环永远看不到“有新帧”；
+ *   - s_tail 只由主循环写，中断读它来判断“缓冲是否已满”；不 volatile 时
+ *     中断可能看到旧的 tail，误判满而丢帧；
+ *   - s_ring 存数据本体（中断写、主循环读），靠 head/tail 的 volatile
+ *     发布顺序保证单生产者/单消费者可用。
+ *   uint8_t 在 M3 上单次读写原子，所以这里不需要临界区。 */
+
 /**
  * @brief 把一帧放进软件环形缓冲。
  *
  * 单生产者（CAN 中断）/单消费者（主循环）。
  * 缓冲满时丢新帧：上位机等不到 ACK 会 PING/重传。
+ *
+ * @param frame 待入队的帧（调用者栈上的临时变量，函数内做值拷贝）
+ * @retval 无
+ * @note 中断上下文调用：只做结构体拷贝和 head 推进，不阻塞、不打印；
+ *       满时静默丢弃，由上位机重传兜底。
  */
 static void CanRingPush(const BootFrame *frame)
 {
@@ -60,7 +80,10 @@ static void CanRingPush(const BootFrame *frame)
 /**
  * @brief 从软件环形缓冲取一帧。
  *
- * @return 1=取到，0=空
+ * @param frame 输出帧
+ *
+ * @retval 1=取到；0=缓冲为空
+ * @note 只由主循环调用；不加锁，依赖 s_head/s_tail 的 volatile 可见性。
  */
 static int CanRingPop(BootFrame *frame)
 {
@@ -85,6 +108,11 @@ static int CanRingPop(BootFrame *frame)
  *   - ID = BOOT_CAN_HOST_ID（0x7E0）
  *   - DLC >= 1
  * 其他帧（总线上的电机报文等）直接忽略。
+ *
+ * @param hcan_ptr HAL 传入的 CAN 句柄（只处理 CAN1）
+ * @retval 无
+ * @note 中断上下文：只做 8 字节翻译和入队，不解析协议、不写 Flash、
+ *       不发送 ACK；必须保持极短。
  */
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan_ptr)
 {
@@ -113,7 +141,9 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan_ptr)
             case BOOT_CMD_START:
             case BOOT_CMD_END:
                 /* START/END 只在 byte2..5 放一个 32 位值：
-                 * START 是 app_len，END 是 app_crc32。 */
+                 * START 是 app_len，END 是 app_crc32。
+                 * byte1 预留（当前不用），byte6/7 补 0；PC 端统一按 8 字节
+                 * 整帧构造，空闲字节填 0，这样解析偏移固定。 */
                 if (rx.DLC < 6u)
                 {
                     continue;
@@ -128,7 +158,8 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan_ptr)
             case BOOT_CMD_DATA:
                 /* DATA: byte1..2=seq，byte3..7=数据。
                  * frame.payload 仍按 UART 版的格式拼：seq(2)+data，
-                 * 这样 BootCore 完全不用知道底层是 CAN。 */
+                 * 这样 BootCore 完全不用知道底层是 CAN。
+                 * 3 = CMD(1) + seq(2)，DLC-3 就是本帧有效数据字节数。 */
                 if (rx.DLC < 3u)
                 {
                     continue;
@@ -158,6 +189,10 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan_ptr)
 
 /**
  * @brief CAN1 RX0 中断入口。
+ *
+ * @param 无
+ * @retval 无
+ * @note 中断上下文：只做 HAL 分发，业务逻辑在回调里。
  */
 void CAN1_RX0_IRQHandler(void)
 {
@@ -171,6 +206,11 @@ void CAN1_RX0_IRQHandler(void)
  * 这里再 Stop/Start 一次，保证状态机回到 LISTENING。
  * 真正的 Bus-Off 原因通常是：H/L 接反、终端电阻缺失、
  * 双方波特率不一致、只有一个节点没有 ACK。
+ *
+ * @param hcan_ptr HAL 传入的 CAN 句柄
+ * @retval 无
+ * @note 中断上下文：只做 Stop/Start/ResetError 这类寄存器操作，
+ *       不打印日志（日志是阻塞的），避免中断过长。
  */
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan_ptr)
 {
@@ -191,6 +231,11 @@ void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *hcan_ptr)
  *   500 kbps: PSC=9, BS1=5, BS2=2 -> 36/9/(1+5+2)=0.5 Mbps
  *   1 Mbps  : PSC=4, BS1=5, BS2=3 -> 36/4/(1+5+3)=1 Mbps
  * 采样点分别是 75% 和 66.7%，台架上都能通。
+ *
+ * @param 无
+ * @retval 无（初始化失败只打印日志，不返回错误码；上层会因收不到帧而超时）
+ * @note 只能在 main 初始化阶段调用；HAL_CAN_Init/Start 内部有等待，
+ *       属于阻塞操作，不能进中断。
  */
 static void BootPortCan_Init(void)
 {
@@ -279,6 +324,10 @@ static void BootPortCan_Init(void)
 
 /**
  * @brief 非阻塞取一帧。
+ *
+ * @param frame 输出帧
+ * @retval 1=取到；0=软件环形缓冲为空
+ * @note 只由主循环调用；不访问 CAN 寄存器，不阻塞。
  */
 static int BootPortCan_Poll(BootFrame *frame)
 {
@@ -293,6 +342,10 @@ static int BootPortCan_Poll(BootFrame *frame)
  *
  * 发送前最多等 10 ms 空邮箱；三个邮箱都满说明总线异常/没有 ACK，
  * 直接放弃，让上位机超时后 PING/重传。
+ *
+ * @param frame 待发送的帧（当前只有 ACK 会走到这里）
+ * @retval 无（等不到空邮箱或投递失败都静默返回）
+ * @note 最多阻塞 10 ms 等空邮箱；只能在主循环调用，绝不能在中断里调用。
  */
 static void BootPortCan_Send(const BootFrame *frame)
 {

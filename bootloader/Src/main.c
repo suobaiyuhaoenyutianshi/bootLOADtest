@@ -31,6 +31,11 @@ static void SystemClock_Config(void);
  *
  * Bootloader 里所有超时（等待 START、接收断流、Flash 操作重试）
  * 都依赖 HAL_GetTick()，所以 SysTick 必须保持运行。
+ *
+ * @param 无
+ * @retval 无
+ * @note 中断上下文：只自增 HAL 的毫秒计数，必须保持极短，
+ *       不得在此调用任何阻塞函数（HAL_Delay/Flash 擦写/串口发送）。
  */
 void SysTick_Handler(void)
 {
@@ -45,6 +50,11 @@ void SysTick_Handler(void)
  *   - 跳转前没有正确设置 MSP；
  *   - Flash 里取到了非法指令。
  * 停在死循环，方便调试器 attach 看 PC/LR。
+ *
+ * @param 无
+ * @retval 无（永不返回）
+ * @note 异常上下文：这里只做死循环，不再访问外设或打印日志，
+ *       避免二次异常把现场覆盖掉。
  */
 void HardFault_Handler(void)
 {
@@ -55,6 +65,10 @@ void HardFault_Handler(void)
 
 /**
  * @brief 致命错误兜底：关中断后停住，避免带病继续跑。
+ *
+ * @param 无
+ * @retval 无（永不返回）
+ * @note 时钟/PLL 配置失败时调用；关中断后死循环，等待调试器。
  */
 void Error_Handler(void)
 {
@@ -77,6 +91,11 @@ void Error_Handler(void)
  * 主循环只做两件事：
  *   - BootCore_Task() 轮询传输层、处理协议、写 Flash；
  *   - HAL_Delay(1) 让出 1 ms，避免空转占满 CPU（中断仍然照常响应）。
+ *
+ * @param 无
+ * @retval int 标准 main 返回值；正常不会返回（主循环永不退出）
+ * @note 主循环上下文；只有 BootCore_Task()/HAL_Delay() 会阻塞，
+ *       跳转 App 成功后本函数不再返回。
  */
 int main(void)
 {
@@ -121,6 +140,11 @@ int main(void)
  *   - F103 的最高主频，Flash 等待周期固定 FLASH_LATENCY_2；
  *   - APB1 = 36 MHz，CAN 的 500 kbps / 1 Mbps 位定时都按这个频率计算；
  *   - UART 115200 的误差也在可接受范围内。
+ *
+ * @param 无
+ * @retval 无
+ * @note 只能在 main() 初始化阶段调用；HAL_RCC_OscConfig/ClockConfig
+ *       内部会等待 HSE/PLL 稳定，属于阻塞操作，不能在中断里调用。
  */
 static void SystemClock_Config(void)
 {

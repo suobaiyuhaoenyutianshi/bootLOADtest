@@ -1,5 +1,8 @@
 /*
- * label_dmm.h
+ * label_dmm.h —— 数字万用表读数标签接口
+ *
+ * 【文件作用】声明万用表标签的重绘入口。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
  *
  *  Created on: Apr 7, 2026
  *      Author: liuyu

@@ -1,3 +1,13 @@
+/*
+ * Run_mode_panel.c —— 运行模式（Run Mode）面板
+ *
+ * 【文件作用】维护"连续运行 / 单次触发"两种模式，并把当前模式画到屏上。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
+ * 【调用关系】KEY1 回调 vSelected_RUN_mode_panel；其它面板切换时 vCancel_RUN_mode_panel；
+ *             KEYU/KEYD 回调 vadjust_RUN_mode_panel(±1)；
+ *             LCD 任务在 RUNMODE_PANEL_REPAINT_BIT 时调 vRepaint_RUN_mode_panel。
+ * 【说明】当前模式只用于 UI 显示，尚未接入波形捕捉器的触发策略。
+ */
 #include "Run_mode_panel.h"
 #include "main.h"
 #include "LCD_TASK.h"
@@ -5,12 +15,20 @@
 #include <stdint.h>
 #include <sys/_intsup.h>
 extern EventGroupHandle_t xEventLcd;
+/* 光标：-1=未选中，0=选中唯一的"运行模式"参数。任务上下文读写，无需 volatile。 */
 //光标 小于0没选中 0选中只有一个参数
 static int8_t isCursor = -1;
+/* 运行模式：0=Running（连续刷新），1=One-Shot（单次）。由 vadjust 修改、vRepaint 读取。 */
 static uint8_t ucRUN_MODE_place =0 ;
 
 
 
+/**
+ * @brief 取消选中运行模式面板。
+ * @param 无
+ * @retval 无
+ * @note 只改光标并请求重绘。
+ */
 void vCancel_RUN_mode_panel(void){
     isCursor = -1;
 
@@ -18,6 +36,12 @@ void vCancel_RUN_mode_panel(void){
 
 }
 
+/**
+ * @brief 选中运行模式面板；已选中时不切换（只有一个参数）。
+ * @param 无
+ * @retval 无
+ * @note 仅在首次选中时置重绘位，避免重复刷新。
+ */
 void vSelected_RUN_mode_panel(void){
     if (isCursor<0) {
         isCursor =0;
@@ -25,6 +49,12 @@ void vSelected_RUN_mode_panel(void){
     }
 }
 
+/**
+ * @brief 把运行模式面板画到屏上。
+ * @param 无
+ * @retval 无
+ * @note 由 LCD 任务调用；根据 ucRUN_MODE_place 选择显示 "Running"/"One-Shot"。
+ */
 void vRepaint_RUN_mode_panel(void){
 
     // 1. 标题栏，坐标（260，8），宽60、高15，颜色#FF7BFF
@@ -74,6 +104,12 @@ void vRepaint_RUN_mode_panel(void){
 
 }
 
+/**
+ * @brief 切换运行模式（KEYU/KEYD 共用）。
+ * @param directNum +1 或 -1，仅用于触发切换
+ * @retval 无
+ * @note 未选中时直接返回；(+2)%2 保证结果落在 0/1 且不会因负数取模出错。
+ */
 void vadjust_RUN_mode_panel(int8_t directNum){
     if (isCursor<0) {
         return;

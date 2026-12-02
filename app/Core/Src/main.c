@@ -3,6 +3,14 @@
   ******************************************************************************
   * @file           : main.c
   * @brief          : Main program body
+  *
+  * 【文件作用】应用层总入口：时钟/外设初始化 → 创建任务与 IPC → 启动调度器。
+  * 【所属层次】应用层（app/Core）。向下调用 HAL 驱动，向上承载 key/LCD/DmmAndGui 业务。
+  * 【调用关系】复位后由启动文件调用 main()；main() 调用各 MX_*_Init()、
+  *             App_USART1_Init()/vDMMInit()/VkeyTotalInit()/WaveCaptureInit()/
+  *             vWaveGenInit()，最后 vTaskStartScheduler() 把控制权交给 FreeRTOS。
+  * 【关键流程】所有初始化必须赶在调度器启动前完成；中断里用到的队列/事件组
+  *             （xEventLcd、xKeysQue 等）也要提前建好，否则 ISR 会拿到空句柄。
   ******************************************************************************
   * @attention
   *
@@ -112,8 +120,14 @@ static void MX_IWDG_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* 读 RCC->CSR 的复位标志。标志是粘滞的，调用方读完要 __HAL_RCC_CLEAR_RESET_FLAGS()，
- * 否则下一次复位会把上次的原因一起带出来。 */
+/**
+  * @brief  读取并翻译 RCC->CSR 里的复位原因标志，转成可打印的短字符串。
+  * @param  无
+  * @retval 指向常量字符串的指针："IWDG"/"WWDG"/"LPWR"/"SOFT"/"POR"/"PIN"/"UNKNOWN"
+  * @note   这些标志是粘滞的：调用方读完必须 __HAL_RCC_CLEAR_RESET_FLAGS()，
+  *         否则下一次复位会把上次的原因一起带出来。
+  *         只在启动阶段（单线程、调度器未启动）调用一次，不涉及并发。
+  */
 static const char *pcResetCause(void)
 {
     uint32_t csr = RCC->CSR;
@@ -190,6 +204,13 @@ static void vExercise_JumpBad(void)
 }
 #endif
 
+/**
+  * @brief  板载 LED1 心跳任务：500ms 亮、1000ms 灭，循环往复。
+  * @param  pvparameters 任务创建时传入的参数，本任务不使用（固定传 NULL）。
+  * @retval 无（任务永不返回）
+  * @note   仅调用带阻塞的 vTaskDelay，属于普通任务上下文，不可在中断里调用。
+  *         调试练习宏打开时，会在延时 1 秒后故意触发 HardFault/UsageFault。
+  */
 void vled1Task(void* pvparameters){
   (void)pvparameters;
   for(;;){
@@ -209,6 +230,12 @@ void vled1Task(void* pvparameters){
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
 }
+/**
+  * @brief  板载 LED3 心跳任务：与 LED1 相同的 500ms 亮 / 1000ms 灭节奏。
+  * @param  pvparameters 任务创建时传入的参数，本任务不使用（固定传 NULL）。
+  * @retval 无（任务永不返回）
+  * @note   普通任务上下文；用来直观确认调度器仍在正常运行。
+  */
 void vled3Task(void* pvparameters){
   (void)pvparameters;
   for(;;){
@@ -229,7 +256,9 @@ void vled3Task(void* pvparameters){
 
 /**
   * @brief  The application entry point.
-  * @retval int
+  * @retval int（正常不会返回：调度器启动后 main 的栈不再被使用）
+  * @note   初始化顺序有依赖：先 HAL/时钟/外设，再创建 IPC 与任务，
+  *         最后才 vTaskStartScheduler()。中断里会用的对象必须在此之前就绪。
   */
 int main(void)
 {
@@ -342,6 +371,9 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
+  /* 72MHz 时钟树：HSE 8MHz × PLL9 = 72MHz；AHB=72MHz，APB1=36MHz（定时器时钟×2=72MHz），
+   * APB2=72MHz；Flash 等待周期取 2（F103 在 48~72MHz 必须 2WS）。
+   * LSI 使能是给 IWDG 预留的（当前看门狗未启用）。 */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
@@ -368,6 +400,8 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+  /* ADC 时钟 = PCLK2/6 = 72/6 = 12MHz。F103 的 ADC 时钟上限为 14MHz，
+   * 取 6 分频既满足上限，又尽量提高采样速度。 */
   PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_ADC;
   PeriphClkInit.AdcClockSelection = RCC_ADCPCLK2_DIV6;
   if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK)
@@ -411,6 +445,13 @@ static void MX_ADC1_Init(void)
 
   /** Configure Injected Channel
   */
+  /* 注入组 4 路固定顺序采样（由 TIM2 TRGO 触发，10Hz）：
+   *   rank1 = PB1/IN9  ：万用表前端运放输出
+   *   rank2 = VREFINT  ：内部基准，用来反推真实 VDDA（供电可能不是 3.3V）
+   *   rank3 = PB0/IN8  ：稳压电源模块输出电压
+   *   rank4 = PA0/IN0  ：触发电平电位器
+   * VREFINT 用 239.5 周期采样（内部基准源阻抗高，必须长采样才准）；
+   * 其余通道用 1.5 周期换取速度。 */
   sConfigInjected.InjectedChannel = ADC_CHANNEL_9;
   sConfigInjected.InjectedRank = ADC_INJECTED_RANK_1;
   sConfigInjected.InjectedNbrOfConversion = 4;
@@ -560,6 +601,7 @@ static void MX_SPI1_Init(void)
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
   hspi1.Init.NSS = SPI_NSS_SOFT;
+  /* SPI1 挂在 APB2=72MHz 上，4 分频 = 18MHz，是 ST7789 屏能稳定接受的速度。 */
   hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_4;
   hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
   hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
@@ -593,6 +635,8 @@ static void MX_TIM2_Init(void)
   /* USER CODE BEGIN TIM2_Init 1 */
 
   /* USER CODE END TIM2_Init 1 */
+  /* TIM2：DMM 注入采样的节拍源。72MHz/(7199+1)=10kHz，再 /(999+1)=10Hz，
+   * 即每 100ms 触发一次 ADC 注入组（TRGO=UPDATE，见下面的 T2_TRGO 配置）。 */
   htim2.Instance = TIM2;
   htim2.Init.Prescaler = 7199;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
@@ -638,6 +682,8 @@ static void MX_TIM3_Init(void)
   /* USER CODE BEGIN TIM3_Init 1 */
 
   /* USER CODE END TIM3_Init 1 */
+  /* TIM3：波形采集的采样时基。默认 72MHz/(0+1)/(563+1) ≈ 127.7kHz，
+   * 1024 点铺满一屏；实际值会被 WaveCaptureSetSampleRate() 按时基挡位动态改写。 */
   htim3.Instance = TIM3;
   htim3.Init.Prescaler = 0;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
@@ -683,6 +729,8 @@ static void MX_TIM5_Init(void)
   /* USER CODE BEGIN TIM5_Init 1 */
 
   /* USER CODE END TIM5_Init 1 */
+  /* TIM5：DAC 触发源。初始 72MHz/(71+1)/(1+1)=500kHz（DAC 更新率上限）。
+   * 实际 PSC/ARR 由 waveform_generator.c 的 prvAutoSampleRate() 按目标频率重算。 */
   htim5.Instance = TIM5;
   htim5.Init.Prescaler = 71;
   htim5.Init.CounterMode = TIM_COUNTERMODE_UP;
@@ -853,6 +901,14 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+/**
+  * @brief  FreeRTOS 栈溢出钩子：某任务栈写穿时由内核调用。
+  * @param  xTask      发生溢出的任务句柄
+  * @param  pcTaskName 发生溢出的任务名（指向 TCB 内字符串）
+  * @retval 无（永不返回）
+  * @note   处于异常上下文（通常在 PendSV/调度器内部），不能调用任何阻塞 API，
+  *         这里直接关中断死等调试器介入。正式产品可改为记录任务名后复位。
+  */
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
     /* 在这里处理栈溢出错误，例如打印任务名、死循环或复位 */

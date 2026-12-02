@@ -41,8 +41,13 @@
 #include <stdint.h>
 
 #define PI 3.14159265358979f
+/* 表容量：一个周期最多 1000 点。点越多波形越光滑，但刷新/重算耗时也越大；
+ * 500Hz 以下恒为 1000 点，更高频时靠减少点数保频率。 */
 #define WAVE_TABLE_MAX   1000        // 表容量：一个周期最多 1000 点
+/* 硬件上限：DAC+DMA 能稳定跑到的最高更新率 500kHz（受 DAC 建立时间与总线带宽限制）。 */
 #define WAVE_FS_MAX      500000.0f   // 硬件上限：DAC+DMA 能稳定跑到的最高更新率 500kHz
+/* 输出中点：1.0V 对应的码值 = 1.0/3.3*4095 ≈ 1241。
+ * DAC 只能输出单极性 0~3.3V，故用 1V 作"虚拟零点"，波形在 0~2V 间摆动。 */
 #define WAVE_DAC_MID     1241        // 输出中点：1.0V 对应的码值 = 1.0/3.3*4095 ≈ 1241
 
 /* hdac / htim5 由 CubeMX 生成的 main.c 定义并初始化（.ioc 里已启用 DAC 与 TIM5）。
@@ -52,9 +57,14 @@ extern TIM_HandleTypeDef htim5;  // 触发用定时器（TRGO = UPDATE）
 /* DAC 的 DMA 通道不在 CubeMX 配置里，仍由本文件自己管理和定义 */
 DMA_HandleTypeDef hdma_dac_ch1;  // DAC 通道1 的 DMA 句柄（DMA2_Channel3）
 
+/* 一个周期的波形码值（0~4095 ↔ 0~3.3V）。写者：prvPrepareWaveformData；
+ * 读者：DMA（硬件）。表在重填前会先停 DAC DMA，避免搬半张表。 */
 static uint16_t usWaveTable[WAVE_TABLE_MAX];   // 一个周期的波形码值（0~4095 ↔ 0~3.3V）
+/* 本周期实际用几个点 N（≤1000）：低频时 1000，高频时被压缩以保住目标频率。 */
 static uint16_t usWaveLength = WAVE_TABLE_MAX; // 本周期实际用几个点 N（≤1000）
+/* 形状：0-OFF 1-Sin 2-Triangle 3-Square。仅由按键任务写，重装时读。 */
 static uint8_t  ucWaveShape = 0;               // 形状：0-OFF 1-Sin 2-Triangle 3-Square
+/* 目标频率（Hz）。仅由按键任务写；实际输出频率受 fs 上限约束，可能与它略有偏差。 */
 static float    fWaveFrequency = 1.0e3f;       // 目标频率，单位 Hz
 
 static void prvAutoSampleRate(void);
@@ -143,6 +153,7 @@ static void prvAutoSampleRate(void){
     if(uSampleRate > (uint32_t)WAVE_FS_MAX)
     {
         // 采样率超上限：把采样率压在 500kHz，反过来缩短"每周期点数"来保住频率
+        // 例：f=50kHz → N=500k/50k=10 点，波形出现台阶是正常的量化现象
         uSampleRate = (uint32_t)WAVE_FS_MAX;
         usWaveLength = (uint16_t)(WAVE_FS_MAX / fWaveFrequency + 0.5f);
     }
@@ -203,6 +214,7 @@ static void prvPrepareWaveformData(void){
     }
     else // 方波：1V / 2V
     {
+        // 2482 = 2.0/3.3*4095 的取整，对应 2V；低半周用中点 1241（1V）
         for(i=0; i<usWaveLength; i++)
         {
             usWaveTable[i] = (i < usWaveLength/2) ? 2482 : WAVE_DAC_MID;
@@ -237,6 +249,7 @@ static void prvRestartDAC(void){
  * @机制：循环模式下，DMA 每搬完一个周期（N 个点）就产生一次"传输完成"进来一次；
  *        这里只把标志位清掉、调用 HAL 的回调，不做任何业务，所以耗时极短
  * @联系：不改变波形数据——波形的更新只发生在 prvRestartDAC()（用户改参数时）
+ * @note  中断上下文；HAL_DMA_IRQHandler 内部只清标志，不调用 FreeRTOS API。
  */
 void DMA2_Channel3_IRQHandler(void)
 {

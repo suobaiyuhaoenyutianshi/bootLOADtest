@@ -1,5 +1,13 @@
 /*
- * WaveformPanel.c
+ * waveform_panel.c —— 波形显示面板
+ *
+ * 【文件作用】把采集到的 1024 点电压连同缩放、游标、触发电平一起交给
+ *             LCD_DrawWaveform() 绘制，并统计绘制耗时/刷新周期。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
+ * 【调用关系】LCD 任务在 WAVEFORM_PANEL_REPAINT_BIT 时调用 RepaintWaveformPanel()；
+ *             本文件读 waveFormCapture（数据/采样率）、scale_panel（缩放）、
+ *             cursor_panel（游标）、dmm（触发电平）。
+ * 【关键流程】先 memcpy 私有快照 → 再绘制，避免绘制期间共享缓冲被换算任务覆盖。
  *
  *  Created on: May 1, 2026
  *      Author: liuyu
@@ -30,6 +38,7 @@ volatile uint32_t g_waveDrawMsMax    = 0;
 volatile uint32_t g_wavePeriodMsLast = 0;
 volatile uint32_t g_wavePeriodMsMax  = 0;
 
+/* 上一次重绘的 HAL tick，用于算刷新间隔。 */
 static uint32_t uLastRepaintTick = 0;
 
 /* 绘制快照：整帧拷一份私有副本再画。
@@ -42,6 +51,12 @@ static uint32_t uLastRepaintTick = 0;
 static float fDrawBuffer[1024];
 
 // 重绘波形面板
+/**
+ * @brief 重绘波形面板：先拷贝一帧快照，再连同缩放/游标/触发电平参数绘制。
+ * @param 无
+ * @retval 无
+ * @note 由 LCD 任务调用；绘制期间不再访问共享双缓冲。耗时统计用于判断是否超窗。
+ */
 void RepaintWaveformPanel(void)
 {
 	WaveformParamTypeDef waveformParam = {0};

@@ -4,6 +4,18 @@
   * @file         stm32f1xx_hal_msp.c
   * @brief        This file provides code for the MSP Initialization
   *               and de-Initialization codes.
+  *
+  * 【文件作用】MCU 支持包（MSP）初始化：外设时钟、GPIO 复用/模拟配置、
+  *             DMA 通道参数与 NVIC 优先级。HAL_xxx_Init() 内部会自动回调这里。
+  * 【所属层次】底层驱动初始化（app/Core），由 CubeMX 生成。
+  * 【用户定制点】与默认生成不同、且与业务强相关的配置：
+  *   1) SPI1 引脚重映射到 PB3(SCK)/PB5(MOSI)，NSS 用软件片选 PD2；
+  *   2) ADC1 使用 DMA1_Channel1（常规组 1024 点）与注入组中断，
+  *      ADC1_2_IRQn 优先级设为 15（最低），保证 ISR 里可安全调用 HAL；
+  *   3) USART1 使用 DMA1_Channel4 发送，USART1_IRQn 优先级 5；
+  *   4) DAC 输出 PA4，由 TIM5 TRGO 触发（DMA 通道在本文件之外配置）。
+  *   注意：重新用 CubeMX 生成时，用户手写的 USER CODE 段会被保留，
+  *         但上述参数若在 .ioc 中未同步，可能被覆盖。
   ******************************************************************************
   * @attention
   *

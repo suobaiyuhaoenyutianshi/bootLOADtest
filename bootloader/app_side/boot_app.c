@@ -9,6 +9,11 @@
  * 如果 App 只通过 Bootloader 跳入，Bootloader 在跳转前已经设好 VTOR；
  * BootApp_Init() 主要用于“调试器直接把 PC 指到 App”或 App 自己改过 VTOR 的情况。
  * 建议保留，成本只有一条寄存器写。
+ *
+ * 逻辑主线：
+ *   BootApp_Init() 解决“App 被调试器直接运行/VTOR 被改”时中断仍进 Boot
+ *   向量表的问题；BootApp_RequestUpgrade() 则通过 BKP_DR1 给下一次上电的
+ *   Boot 留“请停在升级模式”的信箱。
  */
 
 #include "boot_app.h"
@@ -27,6 +32,11 @@
  *
  * 调用时机：main() 最开头、HAL_Init() 之前。
  * 必须在任何中断使能之前完成。
+ *
+ * @param 无
+ * @retval 无
+ * @note 只写 VTOR + DSB/ISB，无阻塞；不能等中断使能之后再调用，
+ *       也不能在中断里调用（会打断正在使用旧向量表的中断）。
  */
 void BootApp_Init(void)
 {
@@ -48,6 +58,11 @@ void BootApp_Init(void)
  *
  * 注意：BKP 域如果没有 VBAT 电池，掉电后会丢失；
  *       但这里写完立即复位，复位过程中 BKP 仍由 VDD 供电，足够用。
+ *
+ * @param 无
+ * @retval 无（NVIC_SystemReset() 后不再返回）
+ * @note 会开 PWR/BKP 时钟并立即软复位；只能在主循环上下文调用，
+ *       不能在中断里调用（否则复位会打断中断上下文）。
  */
 void BootApp_RequestUpgrade(void)
 {

@@ -1,5 +1,8 @@
 /*
- * scale_label.h
+ * scale_label.h —— 缩放读数标签接口
+ *
+ * 【文件作用】声明缩放标签的重绘入口。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
  *
  *  Created on: Apr 29, 2026
  *      Author: liuyu

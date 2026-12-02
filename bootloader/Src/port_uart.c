@@ -46,6 +46,19 @@ static volatile uint16_t s_head;   /* 中断写位置 */
 static volatile uint16_t s_tail;   /* 主循环读位置 */
 static uint8_t s_rx_byte;          /* HAL_UART_Receive_IT 的单字节落点 */
 
+/* 为什么这些变量要 volatile：
+ *   s_ring/s_head/s_tail 跨越“USART1 中断”和“主循环”两个上下文：
+ *     - s_head 只由中断写，主循环读（判断非空）——不加 volatile 编译器可能
+ *       把 s_head 缓存在寄存器里，主循环永远看不到新数据；
+ *     - s_tail 只由主循环写，中断读（判断是否满）——同理，中断必须看到
+ *       最新的 tail，否则会误判“满”而丢帧；
+ *     - s_ring 是中断写、主循环读的数据本体，也必须 volatile。
+ *   单生产者/单消费者模型下不需要临界区，但 volatile 保证每次访问都从
+ *   内存读写，避免优化破坏可见性。
+ *
+ * 以下解析状态只有主循环访问，中断不碰，所以不加 volatile：
+ *   s_parse_state / s_frame / s_body / s_body_pos / s_crc_lo。 */
+
 /* 逐字节解析状态机 */
 typedef enum
 {
@@ -59,8 +72,11 @@ typedef enum
     UART_PARSE_CRC1        /* CRC 高字节，校验并交付 */
 } UartParseState;
 
+/* 当前解析位置：只在 BootPortUart_Poll()（主循环）里推进，
+ * 由 UartParseReset() 在初始化、坏长度、坏 CRC 时复位到 SOF0。
+ * 中断回调只往环形缓冲塞字节，不修改这个状态。 */
 static UartParseState s_parse_state;
-static BootFrame s_frame;                       /* 正在拼的帧 */
+static BootFrame s_frame;                       /* 正在拼的帧（仅主循环访问） */
 static uint8_t s_body[3u + BOOT_MAX_PAYLOAD];   /* CMD+LEN+PAYLOAD，用于算 CRC */
 static uint16_t s_body_pos;                     /* s_body 当前写位置 */
 static uint16_t s_crc_lo;                       /* 暂存 CRC 低字节 */
@@ -68,7 +84,11 @@ static uint16_t s_crc_lo;                       /* 暂存 CRC 低字节 */
 /**
  * @brief 从环形缓冲取一个字节。
  *
- * @return 1=取到，0=空
+ * @param byte 输出：取到的字节
+ *
+ * @retval 1=取到；0=缓冲为空
+ * @note 只由主循环调用；不加锁（单生产者/单消费者），依赖 s_head/s_tail
+ *       的 volatile 保证跨中断可见性。不会阻塞。
  *
  * 单生产者（中断）/单消费者（主循环），不需要临界区：
  *   - 中断只改 s_head；
@@ -91,6 +111,11 @@ static int UartRingPop(uint8_t *byte)
  *
  * 收到坏长度、坏 CRC 或未知状态时调用。
  * 注意：已经消费掉的字节不会回退，丢帧由上位机重传解决。
+ *
+ * @param 无
+ * @retval 无
+ * @note 只改主循环私有的 s_parse_state/s_body_pos，无阻塞；不能在中断里
+ *       和 Poll() 并发调用（中断不需要调用它）。
  */
 static void UartParseReset(void)
 {
@@ -106,6 +131,11 @@ static void UartParseReset(void)
  *   2. 重新挂一次 HAL_UART_Receive_IT，形成连续接收。
  *
  * 不在中断里解析协议、不写 Flash，避免中断过长。
+ *
+ * @param huart HAL 传入的串口句柄（只处理 USART1）
+ * @retval 无
+ * @note 中断上下文：只做“入队 + 重新挂接收”，必须极短，不能调用
+ *       任何阻塞函数（日志/Flash/ACK 发送都不允许）。
  */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
@@ -128,6 +158,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
  *
  * 不清标志的话，ORE 会让后续接收一直失败；
  * 清完重新 HAL_UART_Receive_IT 才能继续收。
+ *
+ * @param huart HAL 传入的串口句柄（只处理 USART1）
+ * @retval 无
+ * @note 中断上下文：只清错误标志并重新挂接收，不解析、不阻塞。
  */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
@@ -143,6 +177,10 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
 /**
  * @brief USART1 中断入口，交给 HAL 分发到 RxCplt/Error 回调。
+ *
+ * @param 无
+ * @retval 无
+ * @note 中断上下文：只做 HAL 分发，不在此写业务逻辑。
  */
 void USART1_IRQHandler(void)
 {
@@ -154,6 +192,10 @@ void USART1_IRQHandler(void)
  *
  * 串口本身的 115200/8N1 配置在 BootLog_Init() 里已经做过，
  * 这里只负责“接收中断 + 解析状态机”。
+ *
+ * @param 无
+ * @retval 无
+ * @note 只能在 main 初始化阶段调用；会配置 NVIC 并清 ORE，不能进中断。
  */
 static void BootPortUart_Init(void)
 {
@@ -175,7 +217,10 @@ static void BootPortUart_Init(void)
  * @brief 非阻塞取一帧。
  *
  * @param frame 输出帧
- * @return 1=取到一帧，0=暂时没有
+ *
+ * @retval 1=取到一帧（CRC16 已通过）；0=还没有完整帧
+ * @note 非阻塞：把环形缓冲里的字节尽量处理完就返回；只由主循环调用，
+ *       中断上下文不要调用（会改解析状态）。
  *
  * 解析顺序严格按帧格式：
  *   AA 55 | CMD | LEN_L LEN_H | PAYLOAD | CRC_L CRC_H
@@ -290,6 +335,10 @@ static int BootPortUart_Poll(BootFrame *frame)
  * 先把 BootFrame 编码成字节流，再阻塞发送。
  * 1000 ms 超时足够 267 字节在 115200 下发完；
  * 如果发不出去（硬件异常），直接返回，让上层超时重试。
+ *
+ * @param frame 待发送的帧（当前只用于 ACK）
+ * @retval 无（编码失败或发送超时都静默返回）
+ * @note 阻塞发送，最长 1000 ms；只能在主循环调用，绝不能在中断里调用。
  */
 static void BootPortUart_Send(const BootFrame *frame)
 {

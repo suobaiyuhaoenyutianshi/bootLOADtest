@@ -7,6 +7,12 @@
  *            For more information about which C functions
  *            need which of these lowlevel functions
  *            please consult the newlib libc manual
+ *
+ * 【文件作用】为 newlib 的 malloc/free 提供 _sbrk() 堆增长实现，
+ *             堆区位于 .bss 之后、MSP 栈保留区之前。
+ * 【所属层次】C 运行库适配层（app/Core），由 CubeMX 生成。
+ * 【用户改动】无。注意：FreeRTOS 的 pvPortMalloc 走 heap_4 的独立静态数组，
+ *             不经过本文件的 _sbrk；两条内存路径互不影响。
  ******************************************************************************
  * @attention
  *

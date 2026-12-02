@@ -1,3 +1,14 @@
+/*
+ * LCD_TASK.c —— ST7789 LCD 刷新任务
+ *
+ * 【文件作用】初始化屏幕，并在事件组置位时按位重绘各 UI 部件；
+ *             同时用 DWT 统计 SPI 传输与任务处理耗时，供内存监控打印。
+ * 【所属层次】应用 UI 基础层（app/LCD），下层是 SPI1+DMA1_Channel3，上层是各面板。
+ * 【调用关系】main.c → vLCDEventGroupInit()/创建 vLCDTask；
+ *             LCD 任务 → PrvSendCommand/PrvSendData → HAL_SPI；
+ *             SPI 完成中断 → HAL_SPI_TxCpltCallback → 释放 xSemForDMa。
+ * 【关键流程】等事件位 → 逐部件重绘 → SPI DMA 发像素 + 信号量等待完成 → 记录耗时。
+ */
 #include "LCD_TASK.h"
 #include "Run_mode_panel.h"
 
@@ -17,9 +28,14 @@
 #include "waveform_panel.h"
 //extern const uint16_t image1[160 * 120];
 //extern const uint16_t image2[160 * 120];
+/* SPI 数据 DMA 完成信号量：HAL_SPI_TxCpltCallback 在中断里 Give，
+ * PrvSendData 在任务里 Take，用于把"异步 DMA"包装成同步等待。
+ * 创建于 vLCDTask 启动时，此后只使用、不再改句柄。 */
 static SemaphoreHandle_t xSemForDMa;
 
 // LCD/SPI 调试统计：DWT 周期数，72 cycle = 1 us @72 MHz
+/* 以下统计量写者：LCD 任务或 SPI 中断；读者：内存监控任务/调试器。
+ * 跨任务读取，用 volatile 防止被优化或缓存，保证读到实时值。 */
 volatile uint32_t g_lcdSpiErrCount = 0;       // SPI 启动失败/超时次数
 volatile uint32_t g_lcdSpiLastCycles = 0;     // 最近一次数据 DMA 的墙钟耗时
 volatile uint32_t g_lcdSpiMaxCycles = 0;      // 数据 DMA 最大耗时（含超时）
@@ -30,9 +46,19 @@ static void PrvSendCommand(uint8_t pData);
 static void PrvSendData(uint8_t* pData,uint16_t size);
 static void prvShowImage(uint16_t* image);
 static void Reset(void);
+/* LCD 重绘事件组句柄：vLCDEventGroupInit 创建，各面板/ISR 置位，LCD 任务等待。
+ * 句柄在调度器启动前写入，之后只读。 */
 EventGroupHandle_t xEventLcd;
+/* 静态事件组缓冲：避免动态分配，且能在调度器启动前创建；
+ * ADC 注入 ISR 可能在 LCD 任务首次运行前就置位，必须有它就绪。 */
 static StaticEventGroup_t xEventLcdBuffer;   // 静态事件组缓冲：在调度器启动前创建，防止 ADC 注入 ISR 提前使用 NULL
 
+/**
+ * @brief 在调度器启动前完成事件组创建。
+ * @param 无
+ * @retval 无
+ * @note 消除"注入中断先于 LCD 任务运行"的竞态；只能调用一次。
+ */
 // @作用：在调度器启动前完成事件组创建，消除"注入中断先于 LCD 任务运行"的竞态
 void vLCDEventGroupInit(void){
 	
@@ -40,6 +66,12 @@ void vLCDEventGroupInit(void){
 }
 //LCD屏共有320行，240列
 /* 保留作全屏清屏示例，当前调用处已被注释；显式标记 unused 以免 -Wall 报警 */
+/**
+ * @brief 全屏清黑（保留示例）：发送 0x2A/0x2B 窗口命令后连续填充黑色。
+ * @param 无
+ * @retval 无
+ * @note 当前未被调用；一次 2400 像素 × 32 次覆盖 76800 像素。
+ */
 __attribute__((unused))
 static void ClearScreen(void)
 {
@@ -58,6 +90,7 @@ static void ClearScreen(void)
 
 
     // 240×320 像素 = 76800 像素，每次发 2400 像素，共 32 次
+    // 32 = 76800/2400，最后一块正好对齐，不会越界
     for(int i = 0; i < 32; i++)
     {
         PrvSendData((uint8_t *)blackBuf, sizeof(blackBuf));
@@ -67,6 +100,12 @@ static void ClearScreen(void)
 
 
 
+/**
+ * @brief 控制屏幕背光。
+ * @param On 0=熄灭，非 0=点亮
+ * @retval 无
+ * @note 直接操作 GPIO，可在任务上下文调用；不涉及 SPI。
+ */
 static void BackLightControl(uint8_t On)
 {
 	if(On != 0)
@@ -79,6 +118,12 @@ static void BackLightControl(uint8_t On)
 	}
 
 }
+/**
+ * @brief 硬件复位屏幕：拉低 RST 1ms 再拉高，等待 125ms 让控制器完成上电初始化。
+ * @param 无
+ * @retval 无
+ * @note 使用 vTaskDelay，阻塞约 126ms，只能在任务上下文调用。
+ */
 static void Reset(void){
 	HAL_GPIO_WritePin(lcdRtS_GPIO_Port,lcdRtS_Pin,GPIO_PIN_RESET);
 	vTaskDelay(pdMS_TO_TICKS(1));
@@ -86,6 +131,12 @@ static void Reset(void){
 	vTaskDelay(pdMS_TO_TICKS(125));
 
 }
+/**
+ * @brief 向 LCD 发送一个命令字节（查询式 SPI，非 DMA）。
+ * @param pData 命令码
+ * @retval 无
+ * @note 任务上下文；超时 10ms，SPI 异常时 Abort 并计数，避免任务被永久挂住。
+ */
 static void PrvSendCommand(uint8_t pData){
 	
 	// 切换到命令模式
@@ -102,6 +153,14 @@ static void PrvSendCommand(uint8_t pData){
 	HAL_GPIO_WritePin(LCD_NSS_GPIO_Port,LCD_NSS_Pin,GPIO_PIN_SET);
 
 }
+/**
+ * @brief 以 DMA 方式发送一段像素/参数数据，并等待发送完成。
+ * @param pData 数据首地址（调用期间必须保持有效）
+ * @param size  数据字节数
+ * @retval 无
+ * @note 任务上下文；用 xSemForDMa 同步 DMA 完成，超时 100ms 后 Abort 并计数。
+ *        进入前先清掉可能残留的信号量，防止误判为本次完成。
+ */
 static void PrvSendData(uint8_t* pData,uint16_t size){
 	uint32_t ulT0 = DWT->CYCCNT;
 
@@ -141,6 +200,12 @@ done:
 
 }
 
+/**
+ * @brief LCD 任务主体：初始化屏幕后进入"等事件位 → 重绘对应部件"的循环。
+ * @param pvParameters 未使用
+ * @retval 无（永不返回）
+ * @note 普通任务上下文；所有绘制与 SPI 等待都在本任务完成，不能放到中断。
+ */
 void vLCDTask(void *pvParameters)
 {
 	//事件组已在调度器启动前由 vLCDEventGroupInit() 静态创建，这里不再重复创建
@@ -164,6 +229,7 @@ void vLCDTask(void *pvParameters)
 	lcdInstruct.reset_callback = Reset;
 	LCD_Clear();
 	LCD_Init(&lcdInstruct);
+	// 0x20=关闭显示反色；缺少它会导致颜色全反，故保留且不可删
 	lcdInstruct.send_command_callback(0x20);//不能删
 	LCD_SetBrush(0xFFFFFF); // 白色背景
 	// 开机后的第一次，所有部件都需要重绘
@@ -233,6 +299,12 @@ void vLCDTask(void *pvParameters)
 
 
 
+/**
+ * @brief SPI1 DMA 发送完成回调（中断上下文）：释放 xSemForDMa。
+ * @param hspi 触发回调的 SPI 句柄
+ * @retval 无
+ * @note 只处理 SPI1；优先级 5 在 FreeRTOS 可管理范围内，可安全调用 FromISR。
+ */
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 {
 	if(hspi->Instance == SPI1)
@@ -245,6 +317,12 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
 	}
 }
 /* 保留作图片显示示例，当前调用处已被注释；显式标记 unused 以免 -Wall 报警 */
+/**
+ * @brief 在指定窗口显示一张 160×120 RGB565 图片（保留示例）。
+ * @param image 图片数据首地址（uint16 像素数组）
+ * @retval 无
+ * @note 当前未被调用；窗口列 60~179、行 80~239，共 160×120 像素。
+ */
 __attribute__((unused))
 static void prvShowImage(uint16_t* image)
 {

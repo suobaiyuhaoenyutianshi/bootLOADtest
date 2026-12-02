@@ -3,6 +3,15 @@
   ******************************************************************************
   * @file    stm32f1xx_it.c
   * @brief   Interrupt Service Routines.
+  *
+  * 【文件作用】CMSIS 异常与 STM32 外设中断的入口函数集合。
+  * 【所属层次】底层中断层（app/Core），由启动文件的中断向量表调用。
+  * 【关键改动】用户重点改过的地方：
+  *   1) 文件顶部定义 HF_DUMP_FRAME()：HardFault/BusFault/UsageFault/MemManage
+  *      四个异常统一跳进 hardfault_dump() 抓现场；
+  *   2) 自定义 hf_ctx_t/hf_ctx 与旧变量宏别名，供调试器一次读全寄存器现场；
+  *   3) SVC/PendSV/SysTick 已交给 FreeRTOS 的 port.c，本文件不再定义。
+  * 【调用关系】中断向量 → 本文件 Handler → HAL_xxx_IRQHandler / hardfault_dump。
   ******************************************************************************
   * @attention
   *
@@ -110,6 +119,8 @@ typedef struct {
     const char *task_name;     /* 出事时当前任务名(指向 TCB 内字符串) */
 } hf_ctx_t;
 
+/* hf_ctx 用 volatile 的原因：由异常处理写入、由调试器/其它代码在死循环外读取，
+ * 防止编译器把访问优化掉或缓存在寄存器里。 */
 volatile hf_ctx_t hf_ctx;      /* 现场唯一容器，Watch 这一个就够了 */
 
 /* 旧变量名保留为宏，指向 hf_ctx 对应字段，兼容外部引用 */
@@ -130,6 +141,14 @@ volatile hf_ctx_t hf_ctx;      /* 现场唯一容器，Watch 这一个就够了 
 #define hf_cur_task  hf_ctx.cur_task
 #define hf_task_name hf_ctx.task_name
 
+/**
+  * @brief  抓取并保存异常现场，然后死循环等待调试器查看。
+  * @param  stack       进入异常时硬件压栈的帧指针（MSP 或 PSP）
+  * @param  exc_return  进入异常时的 EXC_RETURN（0xFFFFFFFD=任务/PSP，0xFFFFFFF9=中断/MSP）
+  * @retval 无（函数内 while(1) 永不返回）
+  * @note   只能由异常入口（经 HF_DUMP_FRAME 尾调用）进入，运行在 Handler 模式；
+  *         期间不要调用 printf/阻塞 API，否则可能二次触发故障。
+  */
 void hardfault_dump(uint32_t *stack, uint32_t exc_return)
 {
     hf_ctx.r0     = stack[0];
@@ -186,6 +205,7 @@ extern TIM_HandleTypeDef htim6;
 /******************************************************************************/
 /**
   * @brief This function handles Non maskable interrupt.
+  * @note  NMI 通常来自时钟安全系统或外部 NMI 引脚；这里死循环等待调试器。
   */
 void NMI_Handler(void)
 {
@@ -201,6 +221,7 @@ void NMI_Handler(void)
 
 /**
   * @brief This function handles Hard fault interrupt.
+  * @note  先抓现场（HF_DUMP_FRAME 尾调用 hardfault_dump），永远到不了下面的 while。
   */
 void HardFault_Handler(void)
 {
@@ -288,6 +309,7 @@ void DebugMon_Handler(void)
 
 /**
   * @brief This function handles EXTI line3 interrupt.
+  * @note  PA3 上升沿：示波器外部触发源，回调在 waveFormCapture.c 的 HAL_GPIO_EXTI_Callback。
   */
 void EXTI3_IRQHandler(void)
 {

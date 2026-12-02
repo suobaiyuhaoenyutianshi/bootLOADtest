@@ -52,7 +52,7 @@ static float fwaveNowFrequency = 1.0e3f;    // 当前频率，上电默认 1kHz
 /*
  * @作用：把波形类型枚举翻译成屏幕上要显示的字符串
  * @返回：常数字符串（"OFF"/"Sin"/"Triangle"/"Square"）
- * @说明：纯显示用，和硬件无关
+ * @说明：纯显示用，和硬件无关；未知枚举值返回 "Unknow"（历史拼写，仅显示用，不影响逻辑）
  */
 static const char* pcGetwaveName(void){
     const char* pcwaveName = "Unknow" ;
@@ -79,6 +79,7 @@ static const char* pcGetwaveName(void){
 /*
  * @作用：取消选中本面板
  * @说明：只改光标状态 + 请求重绘，不动信号输出（正在输出的波形继续输出）
+ * @返回：无
  */
 void vCancel_general_panel(void){
     isCursor = -1;
@@ -88,6 +89,7 @@ void vCancel_general_panel(void){
 /*
  * @作用：选中本面板；已选中时在两个参数之间循环切换光标
  * @说明：同样只改光标 + 请求重绘
+ * @返回：无
  */
 void vSelected_general_panel(void){
     if (isCursor < 0) {
@@ -105,6 +107,7 @@ void vSelected_general_panel(void){
  * @作用：把整个面板画出来（由 LCD 任务在 GENERATOR_PANEL_REPAINT_BIT 置位时调用）
  * @说明：只读面板状态，不改任何硬件；画的是"当前参数值"
  *       坐标含义：LCD 逻辑坐标 x 0~319、y 0~239，原点在左上角
+ * @返回：无
  */
 void vRepaint_geneeral_panel(void){
     // 1. 标题栏，坐标（260，184），宽60、高15，颜色#FF7BFF

@@ -4,6 +4,19 @@
  *
  * 这里的 CRC、帧格式与 bootloader/Src/boot_proto.c 完全一致，
  * 否则 C8T6 转发给 RCT6 的帧会被 Boot 拒绝。
+ *
+ * 在链路中的位置：
+ *   PC → USART2 → port_uart.c 环形缓冲 → HostParser_Feed() → HostFrame
+ *   → host_core.c；发送方向 HostFrame_Encode() → USART1 → RCT6。
+ *   本文件不访问任何外设，可在 PC 上单独做单元测试。
+ *
+ * 帧格式（与 boot.h 相同）：
+ *   AA 55 | CMD | LEN_L LEN_H | PAYLOAD | CRC_L CRC_H
+ *   CRC16 覆盖 CMD+LEN+PAYLOAD，不覆盖 AA55；所有多字节字段小端。
+ *
+ * 并发说明：
+ *   HostParser_Feed()/HostFrame_Encode() 都可能做较长的 CRC 计算，
+ *   只在主循环调用；UART 中断不进入本文件。
  */
 
 #include "host_proto.h"
@@ -15,6 +28,11 @@
  *
  * poly=0x1021, init=0xFFFF, 不取反、不反射。
  * 覆盖 CMD + LEN + PAYLOAD，不覆盖 AA55。
+ *
+ * @param data 待校验数据（从 CMD 开始）
+ * @param len  字节数
+ * @return 16 位 CRC，按小端放到帧尾
+ * @note 纯计算、非阻塞；可在主循环调用（不要在 ISR 中对整帧调用）。
  */
 uint16_t HostCrc16(const uint8_t *data, uint32_t len)
 {
@@ -38,7 +56,9 @@ uint16_t HostCrc16(const uint8_t *data, uint32_t len)
     return crc;
 }
 
-/** @brief 标准 CRC32 初值。 */
+/** @brief 标准 CRC32 初值。
+ *  @return 0xFFFFFFFF（与 zlib/Ethernet CRC32 一致）
+ *  @note 纯计算、非阻塞。 */
 uint32_t HostCrc32Start(void)
 {
     return 0xFFFFFFFFu;
@@ -49,6 +69,12 @@ uint32_t HostCrc32Start(void)
  *
  * C8T6 不存整包，但可以边转发边算，
  * 这样 END 到达时能先自己核对一遍 CRC32，再决定要不要转发给 RCT6。
+ *
+ * @param crc  上一次的中间值（首次传 HostCrc32Start()）
+ * @param data 新增数据
+ * @param len  字节数
+ * @return 更新后的中间值；多次调用等价于一次性算完整包
+ * @note 纯计算、非阻塞；poly=0xEDB88320（反射多项式）。
  */
 uint32_t HostCrc32Update(uint32_t crc, const uint8_t *data, uint32_t len)
 {
@@ -70,7 +96,10 @@ uint32_t HostCrc32Update(uint32_t crc, const uint8_t *data, uint32_t len)
     return crc;
 }
 
-/** @brief 标准 CRC32 收尾：按位取反。 */
+/** @brief 标准 CRC32 收尾：按位取反。
+ *  @param crc HostCrc32Update 返回的中间值
+ *  @return 最终 CRC32，可直接与 END 帧里的 app_crc32 比较
+ *  @note 纯计算、非阻塞。 */
 uint32_t HostCrc32Finish(uint32_t crc)
 {
     return crc ^ 0xFFFFFFFFu;
@@ -82,6 +111,16 @@ uint32_t HostCrc32Finish(uint32_t crc)
  * 布局：
  *   AA 55 | CMD | LEN_L LEN_H | PAYLOAD | CRC_L CRC_H
  * 总长度 = payload + 7。
+ *
+ * 字段偏移：
+ *   [0..1]=帧头、[2]=CMD、[3..4]=LEN(LE)、[5..]=PAYLOAD、
+ *   [5+len..6+len]=CRC16(LE)。
+ *
+ * @param frame    待编码帧
+ * @param out      输出缓冲区
+ * @param out_size 输出缓冲区容量
+ * @return 总字节数；参数非法、len 超上限或缓冲不足返回 0
+ * @note 纯内存操作、非阻塞；单帧最大 267 字节。
  */
 uint16_t HostFrame_Encode(const HostFrame *frame, uint8_t *out, uint16_t out_size)
 {
@@ -109,6 +148,7 @@ uint16_t HostFrame_Encode(const HostFrame *frame, uint8_t *out, uint16_t out_siz
     }
 
     {
+        /* CRC 从 out[2] 开始，覆盖 CMD+LEN+PAYLOAD，共 len+3 字节 */
         uint16_t crc = HostCrc16(&out[2], (uint32_t)frame->len + 3u);
         out[5u + frame->len] = (uint8_t)(crc & 0xFFu);
         out[6u + frame->len] = (uint8_t)((crc >> 8) & 0xFFu);
@@ -117,13 +157,22 @@ uint16_t HostFrame_Encode(const HostFrame *frame, uint8_t *out, uint16_t out_siz
     return total;
 }
 
-/** @brief 复位解析状态机，重新找 AA55。 */
+/**
+ * @brief 复位解析状态机，重新找 AA55。
+ * @param parser 解析器上下文
+ * @note 只清状态与 body 写位置，不清 frame 内容；供内部丢弃坏帧时调用。
+ */
 static void HostParser_Reset(HostParser *parser)
 {
     parser->state = HOST_PARSE_SOF0;
     parser->body_pos = 0u;
 }
 
+/**
+ * @brief 初始化解析器：清零后进入“找 AA55”状态。
+ * @param parser 解析器上下文；NULL 时安全返回
+ * @note 非阻塞；主循环初始化时调用。
+ */
 void HostParser_Init(HostParser *parser)
 {
     if (parser != NULL)
@@ -139,6 +188,20 @@ void HostParser_Init(HostParser *parser)
  * 为什么不在中断里调用：
  *   解析一帧最多 265 字节，还要算 CRC；放在主循环里，
  *   中断只负责把字节塞进环形缓冲，才不会丢下一字节。
+ *
+ * 状态推进：
+ *   SOF0 → 收到 0xAA → SOF1 → 收到 0x55 → CMD；
+ *   CMD/LEN0/LEN1 依次填 frame.cmd、frame.len（小端）；
+ *   LEN1 时若 len>260 立即丢弃（防越界），len=0 直接跳到 CRC0；
+ *   PAYLOAD 同时写 frame.payload 与 body，供最后连续算 CRC；
+ *   CRC0 暂存低字节，CRC1 比较高字节与本地 CRC16；
+ *   校验失败只丢当前帧并复位，发送方超时会重传。
+ *
+ * @param parser 解析器上下文（每个 UART 方向独立）
+ * @param byte   下一个字节
+ * @param out    输出帧；仅返回 1 时有效
+ * @retval 1 完整帧且 CRC 正确；0 未完成或被丢弃
+ * @note 非阻塞但可能做 265 字节 CRC；只能在主循环调用。
  */
 int HostParser_Feed(HostParser *parser, uint8_t byte, HostFrame *out)
 {
@@ -201,6 +264,8 @@ int HostParser_Feed(HostParser *parser, uint8_t byte, HostFrame *out)
         break;
 
     case HOST_PARSE_PAYLOAD:
+        /* body_pos 从 3 开始，所以 payload 下标是 body_pos-3；
+         * 同一个字节既写 frame.payload 又写 body，避免事后重拼。 */
         parser->frame.payload[parser->body_pos - 3u] = byte;
         parser->body[parser->body_pos] = byte;
         parser->body_pos++;

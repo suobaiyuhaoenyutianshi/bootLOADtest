@@ -3,6 +3,15 @@
   ******************************************************************************
   * @file    stm32f1xx_hal_timebase_tim.c
   * @brief   HAL time base based on the hardware TIM.
+  *
+  * 【文件作用】用 TIM6 产生 HAL 的 1ms 时基（uwTick），替代默认的 SysTick。
+  *             SysTick 已被 FreeRTOS 独占用于任务调度，HAL 不能再占用，
+  *             否则两套时基会互相干扰。
+  * 【所属层次】底层时基（app/Core），由 CubeMX 生成，用户未改动核心逻辑。
+  * 【调用关系】HAL_Init()/HAL_RCC_ClockConfig() → HAL_InitTick() 配置并启动 TIM6；
+  *             TIM6_IRQHandler（stm32f1xx_it.c）→ HAL_TIM_IRQHandler →
+  *             main.c 的 HAL_TIM_PeriodElapsedCallback → HAL_IncTick()。
+  * 【关键参数】TIM6 计数时钟 1MHz，Period=999 → 每 1ms 中断一次。
   ******************************************************************************
   * @attention
   *

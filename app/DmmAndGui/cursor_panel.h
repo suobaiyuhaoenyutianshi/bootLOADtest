@@ -1,10 +1,9 @@
 /*
- * cursor_panel.h
+ * cursor_panel.h —— 游标面板接口
  *
- *  Created on: May 1, 2026
- *      Author: liuyu
+ * 【文件作用】声明游标面板的重绘、选中/取消、参数调整与百分比查询。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
  */
-
 #ifndef GUI_CURSOR_PANEL_H_
 #define GUI_CURSOR_PANEL_H_
 

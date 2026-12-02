@@ -1,3 +1,13 @@
+/*
+ * keyTask.h —— 按键任务层接口
+ *
+ * 【文件作用】声明按键扫描/消费者任务与初始化入口，并统一定义慢任务栈深度。
+ * 【所属层次】应用层输入模块（app/key）。
+ * 【调用关系】main.c 在调度器启动前调用 VkeyTotalInit() 建队列并初始化按键，
+ *             随后创建扫描/消费者任务；BmCore 或 vKeyScanTask 周期调用 vKeyScanStep()。
+ */
+/* 说明：VkeyTotalInit 的实际职责是"初始化六路按键并创建公共队列 xKeysQue"，
+ * 消费者任务由 main.c 创建；下面的旧注释保持原样，避免改动代码行。 */
 #ifndef TASK_KEYS_KEYTOYAOL_H
 #define  TASK_KEYS_KEYTOYAOL_H
 #include "key.h"

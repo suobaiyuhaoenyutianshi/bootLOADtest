@@ -16,6 +16,11 @@
  * CRC 参数固定，上位机 `iap_host.py` 必须完全一致：
  *   CRC16: CCITT-FALSE, poly=0x1021, init=0xFFFF, 不取反
  *   CRC32: poly=0xEDB88320, init=0xFFFFFFFF, 结果取反（标准 CRC32）
+ *
+ * 逻辑主线：
+ *   port_uart.c 用 BootFrame_Encode() 打包 ACK、用 BootCrc16() 校验来帧；
+ *   boot_core.c 用 BootCrc32Start/Update/Finish() 累积整包校验；
+ *   所有模块通过 BootLog_* 输出 ASCII 日志。
  */
 
 #include "boot.h"
@@ -36,7 +41,9 @@ UART_HandleTypeDef huart1;
  *
  * @param data 数据首地址
  * @param len  字节数
- * @return 16 位 CRC
+ *
+ * @retval 16 位 CRC 值
+ * @note 纯 RAM 计算，无阻塞，可在中断上下文调用。
  *
  * 为什么不用查表：
  *   一帧最大 260 字节，72 MHz 下逐位算完全跟得上；
@@ -70,6 +77,10 @@ uint16_t BootCrc16(const uint8_t *data, uint32_t len)
  *
  * 标准 CRC32 的中间值从 0xFFFFFFFF 开始，
  * 这样分多次 Update 和一次性计算的结果一致。
+ *
+ * @param 无
+ * @retval 0xFFFFFFFF
+ * @note 纯常量返回，任意上下文可调用。
  */
 uint32_t BootCrc32Start(void)
 {
@@ -85,7 +96,9 @@ uint32_t BootCrc32Start(void)
  * @param crc  上一次的中间值（第一次传 BootCrc32Start()）
  * @param data 新数据
  * @param len  字节数
- * @return 新的中间值
+ *
+ * @retval 更新后的 CRC32 中间值（未取反）
+ * @note 纯 RAM 计算，无阻塞；可在主循环/中断上下文调用。
  */
 uint32_t BootCrc32Update(uint32_t crc, const uint8_t *data, uint32_t len)
 {
@@ -109,6 +122,10 @@ uint32_t BootCrc32Update(uint32_t crc, const uint8_t *data, uint32_t len)
 
 /**
  * @brief CRC32 收尾：按标准做一次按位取反。
+ *
+ * @param crc 增量计算得到的中间值
+ * @retval 取反后的最终 CRC32
+ * @note 纯计算，无阻塞，任意上下文可调用；整包只应调用一次。
  */
 uint32_t BootCrc32Finish(uint32_t crc)
 {
@@ -130,7 +147,9 @@ uint32_t BootCrc32Finish(uint32_t crc)
  * @param frame    待编码的帧
  * @param out      输出缓冲区
  * @param out_size 输出缓冲区大小
- * @return 实际写入的字节数；0 表示参数错误或缓冲区不够
+ *
+ * @retval 实际写入 out 的字节数；0=参数错误或缓冲区不足
+ * @note 纯内存操作，无阻塞，任意上下文可调用。
  *
  * 注意：CRC 覆盖范围是 CMD + LEN + PAYLOAD，
  * 不包含 SOF（0xAA55），这样接收端可以在任意位置重新同步。
@@ -182,6 +201,10 @@ uint16_t BootFrame_Encode(const BootFrame *frame, uint8_t *out, uint16_t out_siz
  * 注意：UART 版里这个串口同时接收升级帧，日志和协议共用一条线。
  *       日志全部是 ASCII（<0x80），不会出现 0xAA 0x55 帧头，
  *       上位机解析器会自动跳过。
+ *
+ * @param 无
+ * @retval 无
+ * @note 只能在 main 初始化阶段调用；HAL_UART_Init 内部会阻塞等待外设就绪。
  */
 void BootLog_Init(void)
 {
@@ -218,6 +241,11 @@ void BootLog_Init(void)
  *
  * 只在主循环/初始化阶段调用，不在中断里调用；
  * 200 ms 超时足够发完一条日志，发不出去也不死等。
+ *
+ * @param data 待发送的字节
+ * @param len  字节数
+ * @retval 无（发送失败也不上报）
+ * @note 阻塞发送，最长 200 ms；只能在主循环/初始化阶段调用，不能进中断。
  */
 static void BootLog_Tx(const uint8_t *data, uint16_t len)
 {
@@ -226,6 +254,10 @@ static void BootLog_Tx(const uint8_t *data, uint16_t len)
 
 /**
  * @brief 输出字符串。
+ *
+ * @param s 以 '\0' 结尾的字符串；NULL 时忽略
+ * @retval 无
+ * @note 阻塞发送，只能在主循环/初始化阶段调用，不能进中断。
  */
 void BootLog_Str(const char *s)
 {
@@ -239,6 +271,10 @@ void BootLog_Str(const char *s)
  * @brief 输出 8 位十六进制（固定 8 个字符，不足补 0）。
  *
  * 用于打印地址、CRC、长度，方便和 map/上位机对数。
+ *
+ * @param value 待打印的 32 位值
+ * @retval 无
+ * @note 固定阻塞发送 8 字节，只能在主循环/初始化阶段调用。
  */
 void BootLog_Hex(uint32_t value)
 {
@@ -257,6 +293,10 @@ void BootLog_Hex(uint32_t value)
  * @brief 输出十进制（无前导零）。
  *
  * 先倒序生成，再倒序发送；避免为了一个数字拖入 printf。
+ *
+ * @param value 待打印的 32 位值
+ * @retval 无
+ * @note 逐字符阻塞发送，只能在主循环/初始化阶段调用。
  */
 void BootLog_Dec(uint32_t value)
 {
@@ -283,6 +323,10 @@ void BootLog_Dec(uint32_t value)
 
 /**
  * @brief 输出 CRLF。
+ *
+ * @param 无
+ * @retval 无
+ * @note 阻塞发送 2 字节，只能在主循环/初始化阶段调用。
  */
 void BootLog_Line(void)
 {

@@ -5,6 +5,11 @@
  * 这是 Bootloader 的“大脑”，和 UART/CAN 无关：
  *   传输层只把收到的数据变成 BootFrame，本文件只处理帧的含义。
  *
+ * 逻辑主线：
+ *   BootCore_Task() 取帧 -> BootCore_HandleFrame() 按 CMD 分发
+ *   -> Handle{Start,Data,End,Abort}() -> BootFlash_*() 落盘/Meta
+ *   -> HandleEnd() 校验通过 -> BootJump_ToApp()。
+ *
  * 状态机：
  *
  *   WAIT --START--> RECV --DATA...--> END --CRC/向量 OK--> DONE --> 跳 App
@@ -46,20 +51,31 @@ typedef enum
     BOOT_ST_DONE       /* 升级完成，准备跳 App */
 } BootState;
 
+/* 可见性说明：
+ * 本文件的状态变量（s_state、s_meta*、s_can_jump、s_force_wait、s_meta_dirty、
+ * s_since_ack、s_expected_len、s_page_buf…）只在主循环上下文读写；
+ * UART/CAN 的中断回调只操作传输层的环形缓冲，不会访问这些变量，
+ * 因此这里不使用 volatile，编译器的缓存/重排不会造成跨上下文可见性问题。
+ * （真正需要 volatile 的是 port_uart.c / port_can.c 里的环形缓冲 head/tail。） */
+
 /* Meta 缓存：BootCore_Init() 启动时从 Flash 读一次，之后只在 RAM 里参与
  * “能不能跳 App”的决策。升级过程中写 Meta 由 BootFlash_WriteMeta() 直接写
  * Flash，不会回写这个缓存。 */
 static BootMeta s_meta;
 
 /* 当前状态机状态：WAIT / RECV / DONE。
- * 所有命令处理函数第一件事几乎都是检查它，决定“收不收这条命令”。 */
+ * 所有命令处理函数第一件事几乎都是检查它，决定“收不收这条命令”。
+ * 只在主循环（HandleStart/HandleData/HandleEnd/BootCore_Task）里改写，
+ * 中断不访问，不需要 volatile。 */
 static BootState s_state;
 
 /* Meta 读取结果（BootFlash_ReadMeta 的返回值）：
  *   s_meta_state = 0：Meta 合法，内容已经放进 s_meta；
  *   s_meta_state = 1：Meta 页空白（从没走过升级流程）；
  *   s_meta_state = 2：Meta 损坏（magic/version/check 不对）。
- * s_meta_blank 是兼容旧逻辑的布尔形式：1=空白，0=非空白。 */
+ * s_meta_blank 是兼容旧逻辑的布尔形式：1=空白，0=非空白。
+ * 这两个字段只在 BootCore_Init() 里写入一次，之后全程只读；
+ * 中断不访问，因此不需要 volatile。 */
 static uint8_t  s_meta_blank;   /* 1=Meta 页空白 */
 static uint8_t  s_meta_state;   /* 0=合法 1=空白 2=损坏 */
 
@@ -67,16 +83,22 @@ static uint8_t  s_meta_state;   /* 0=合法 1=空白 2=损坏 */
  *   Init 里算好；一旦本次升级真正写过 App 数据，会在 HandleData 里清 0，
  *   防止升级失败回到 WAIT 后跳进半截 App。
  * s_force_wait：App 通过 BKP_DR1=0xB007 请求升级，强制停在 Boot。
- *   1=本次上电不自动跳 App，必须等上位机发固件。 */
+ *   1=本次上电不自动跳 App，必须等上位机发固件。
+ *   只在 BootCore_Init() 里按 BKP 置 1，运行期不会清零（要等下次上电重算）。
+ * 两个标志都只在主循环读写，中断不访问。 */
 static uint8_t  s_can_jump;     /* 1=允许 3 秒后自动跳 App */
 static uint8_t  s_force_wait;   /* 1=App 请求升级，禁止自动跳 */
 
 /* s_boot_ms：进入 WAIT 的时刻，用于计算 3 秒等待窗口。
- * s_last_rx_ms：最后一次收到帧的时刻，用于检测 5 秒接收断流。 */
+ * s_last_rx_ms：最后一次收到帧的时刻，用于检测 5 秒接收断流。
+ * 前者由 Init/Abort/接收超时路径写入；后者在 BootCore_Task 收到任意帧时刷新。 */
 static uint32_t s_boot_ms;      /* 3 秒等待窗口的起点 */
 static uint32_t s_last_rx_ms;   /* 5 秒断流检测的起点 */
 
-/* 本次升级的进度，全部只在 RAM 里，START/ABORT/超时时由 ResetRx 清零 */
+/* 本次升级的进度，全部只在 RAM 里：
+ *   START 写 s_expected_len；END 写 s_want_crc；
+ *   HandleData 推进 s_received/s_crc/s_next_seq；
+ *   START/ABORT/超时由 BootCore_ResetRx 清零。 */
 static uint32_t s_expected_len;  /* START 里的 App 总长度（字节） */
 static uint32_t s_want_crc;      /* END 里的整包 CRC32，END 之前无意义 */
 static uint32_t s_received;      /* 已经收下并计入 CRC 的字节数 */
@@ -92,8 +114,11 @@ static uint8_t  s_page_buf[BOOT_PAGE_SIZE];     /* 当前页的 2 KB 暂存区 *
 
 /* s_meta_dirty：本次升级是否已经作废过 Meta。
  *   0=还没动过 App 区；1=已经写过 Meta=UPDATING。
- *   作用是让 Meta 页只擦一次，而不是每帧 DATA 都擦。
- * s_since_ack：距离上次 ACK 又收了几帧，用于实现“每 8 帧回一次 ACK”。 */
+ *   由 HandleData 首次要写 App 前置 1，BootCore_ResetRx() 在 START/ABORT/
+ *   超时时清零；作用是让 Meta 页只擦一次，而不是每帧 DATA 都擦。
+ * s_since_ack：距离上次 ACK 又收了几帧，用于实现“每 8 帧回一次 ACK”。
+ *   HandleData 每收一帧 +1，BootCore_SendAck() 和 ResetRx() 清零。
+ * 两者都只在主循环读写，中断不访问。 */
 static uint8_t  s_meta_dirty;   /* 0=Meta 还没作废 1=已作废 */
 static uint8_t  s_since_ack;    /* 距上次 ACK 的帧数 */
 
@@ -102,6 +127,10 @@ static uint8_t  s_since_ack;    /* 距上次 ACK 的帧数 */
  *
  * 协议里的 app_len / app_crc 都是小端。这里按字节拼，
  * 不依赖编译器对齐，也不会因为结构体填充而出错。
+ *
+ * @param p 指向 4 字节小端数据的指针（调用者保证长度足够）
+ * @retval 拼好的 32 位值
+ * @note 纯内存读取，无阻塞，任意上下文可调用。
  */
 static uint32_t BootCore_ReadLe32(const uint8_t *p)
 {
@@ -114,12 +143,15 @@ static uint32_t BootCore_ReadLe32(const uint8_t *p)
 /**
  * @brief 发送 ACK/NACK。
  *
- * @param status   BOOT_OK 表示成功；其他值表示具体错误
- * @param next_seq 期望的下一帧序号，上位机据此回退重传
- *
  * ACK payload 固定 3 字节：status(1) + next_seq(2, LE)。
  * 每次发 ACK 都把 s_since_ack 清零，保证重传后“每 8 帧 ACK”
  * 的窗口从 next_seq 重新开始，不会错位。
+ *
+ * @param status   BOOT_OK 表示成功；其他值表示具体错误
+ * @param next_seq 期望的下一帧序号，上位机据此回退重传
+ * @retval 无
+ * @note 是否阻塞取决于传输层：UART 版 HAL_UART_Transmit 最长 1000 ms，
+ *       CAN 版最多等 10 ms 空邮箱；只能在主循环调用，不能在中断里调用。
  */
 static void BootCore_SendAck(uint8_t status, uint16_t next_seq)
 {
@@ -148,6 +180,10 @@ static void BootCore_SendAck(uint8_t status, uint16_t next_seq)
  *
  * 只清长度/CRC/序号/页缓冲/Meta 脏标志，不碰 Flash。
  * START、ABORT、接收超时都会调用它。
+ *
+ * @param 无
+ * @retval 无
+ * @note 纯 RAM 操作，无阻塞；只在主循环上下文调用。
  */
 static void BootCore_ResetRx(void)
 {
@@ -177,6 +213,10 @@ static void BootCore_ResetRx(void)
  * F103 的擦除粒度固定为 2 KB 整页；BootFlash_WritePage() 仍会先擦整页，
  * 然后只对前 offset 字节做半字编程，页内剩余字节不编程、保持 0xFF。
  * 尾部本来就是 0xFF，少编程这些字节只是为了省时间，最终内容完全一样。
+ *
+ * @param 无（使用 s_received / s_page_addr / s_page_buf）
+ * @retval 0=成功或本来就不需要写；-1=擦除/写入失败
+ * @note 可能擦写 Flash，耗时 20~40 ms，只能在主循环调用，不能进中断。
  */
 static int BootCore_FlushPartialPage(void)
 {
@@ -201,11 +241,17 @@ static int BootCore_FlushPartialPage(void)
  *   - START 可能是误发；
  *   - 真正开始写第一帧 DATA 之前掉电，旧 App 仍然完整，可以继续跳旧 App。
  * 等 HandleData 第一次要写 Flash 时，才调用 InvalidateMeta。
+ *
+ * @param frame 收到的 START 帧（payload 前 4 字节为 app_len）
+ * @retval 无
+ * @note 会调用 SendAck（可能阻塞发送）并修改状态机；只在主循环调用。
  */
 static void BootCore_HandleStart(const BootFrame *frame)
 {
     uint32_t app_len;   /* 上位机声明的 App 总长度（字节） */
 
+    /* 检查顺序：帧长(只读 RAM) -> 状态机 -> 长度值。
+     * 越靠前的检查越便宜；前两项失败时连 payload 都不用解析。 */
     /* START 的 payload 固定 4 字节：只放 app_len。
      * 整包 CRC 放在 END，原因是 CAN 一帧 8 字节装不下“长度+CRC”。 */
     if (frame->len != 4u)
@@ -253,6 +299,11 @@ static void BootCore_HandleStart(const BootFrame *frame)
  *
  * 数据先写进 2 KB 页缓冲，只有填满一页才真正擦/写 Flash。
  * 这样既减少擦除次数，也避免“收到半个字节就擦一页”的浪费。
+ *
+ * @param frame 收到的 DATA 帧（payload = seq(2, LE) + data）
+ * @retval 无
+ * @note 填满一页时会擦写 Flash（20~40 ms），并调用 SendAck 阻塞发送；
+ *       只能在主循环调用，绝不能在中断里调用。
  */
 static void BootCore_HandleData(const BootFrame *frame)
 {
@@ -261,6 +312,9 @@ static void BootCore_HandleData(const BootFrame *frame)
     uint32_t data_len;     /* 本帧有效数据长度 */
     uint32_t copied = 0u;  /* 本帧已经拷进页缓冲的字节数 */
 
+    /* 检查顺序：状态 -> 最小帧长 -> 解析 seq -> 三种 seq 分支 -> 越界。
+     * 前三项只读 RAM，失败时不会碰 Flash；越界检查放在写页缓冲之前，
+     * 保证任何一帧都不会把数据写过 START 声明的 App 尾部。 */
     /* DATA 只能出现在 START 之后；WAIT/DONE 状态下收到都算命令乱序 */
     if (s_state != BOOT_ST_RECV)
     {
@@ -409,6 +463,11 @@ static void BootCore_HandleData(const BootFrame *frame)
  * 上位机补完 DATA 或重发 END 仍可继续。
  * 落盘/校验失败（Flash/CRC/向量/Meta）则回到 WAIT 并保持 UPDATING：
  * 上位机必须重新从 START 开始，不能只重发 END。
+ *
+ * @param frame 收到的 END 帧（payload 前 4 字节为整包 CRC32）
+ * @retval 无
+ * @note 会擦写 Flash、写 Meta，成功后延迟 200 ms 并跳转 App（不返回）；
+ *       只能在主循环调用，绝不能在中断里调用。
  */
 static void BootCore_HandleEnd(const BootFrame *frame)
 {
@@ -528,6 +587,10 @@ static void BootCore_HandleEnd(const BootFrame *frame)
  *
  * 如果已经写过 App（s_meta_dirty=1），Meta 已经是 UPDATING，保持不动；
  * 如果还没写第一帧 DATA，Meta 仍指向旧 App，不额外破坏它。
+ *
+ * @param 无
+ * @retval 无
+ * @note 可能擦写 Meta（20~40 ms）并阻塞发送 ACK；只在主循环调用。
  */
 static void BootCore_HandleAbort(void)
 {
@@ -551,6 +614,10 @@ static void BootCore_HandleAbort(void)
  *
  * 未知命令回 BOOT_ERR_STATE，让上位机知道协议对不上，
  * 而不是静默丢弃导致“一直等 ACK”。
+ *
+ * @param frame 从传输层取到的完整帧
+ * @retval 无
+ * @note 分发的处理函数可能擦写 Flash/跳转 App，只能在主循环调用。
  */
 static void BootCore_HandleFrame(const BootFrame *frame)
 {
@@ -600,6 +667,10 @@ static void BootCore_HandleFrame(const BootFrame *frame)
  *   - 链接在 0x08000000 的 App 被误发到 0x08004000；
  *   - 空白 Flash（0xFFFFFFFF）；
  *   - 明显跑飞的向量。
+ *
+ * @param 无
+ * @retval 1=像一份可执行的 App；0=不合法
+ * @note 只读 8 字节向量表，无阻塞、不写 Flash；任意上下文可调用。
  */
 int BootJump_IsAppValid(void)
 {
@@ -641,6 +712,11 @@ int BootJump_IsAppValid(void)
  *   7. DSB/ISB 后跳到 App 的 Reset_Handler。
  *
  * 正常情况下不会返回；如果 App 又跑回来，说明 App 本身有问题。
+ *
+ * @param 无
+ * @retval 无（正常不返回；若 App 入口返回则死在末尾死循环）
+ * @note 会关中断、清 NVIC、停 SysTick、HAL_DeInit 并重设 VTOR/MSP；
+ *       只能在主循环调用，调用后 Bootloader 不再运行。
  */
 void BootJump_ToApp(void)
 {
@@ -694,6 +770,11 @@ void BootJump_ToApp(void)
  * BKP_DR1 是 App 给 Boot 留的“请求升级”信箱：
  *   App 写 0xB007 再复位，Boot 读到后强制等待，不自动跳 App。
  *   读完立即清零，避免下次上电又误判。
+ *
+ * @param 无
+ * @retval 无
+ * @note 只在 main() 初始化阶段调用一次；内部读 Meta/BKP 并配置 LED，
+ *       不长时间阻塞，但涉及外设时钟，不能放在中断里。
  */
 void BootCore_Init(void)
 {
@@ -797,6 +878,11 @@ void BootCore_Init(void)
  *   WAIT：3 秒内没 START 且允许跳 -> 跳 App；LED 100 ms 闪；
  *   RECV：LED 常亮；5 秒没有新帧 -> 作废本次接收，回 WAIT；
  *   DONE：LED 常亮，等待跳转（正常不会停在这里）。
+ *
+ * @param 无
+ * @retval 无
+ * @note 自身不阻塞（Poll 非阻塞），但处理帧时可能擦写 Flash 并跳转 App；
+ *       只能在主循环调用，绝不能在中断里调用。
  */
 void BootCore_Task(void)
 {

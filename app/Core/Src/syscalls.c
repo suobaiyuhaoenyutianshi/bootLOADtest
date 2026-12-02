@@ -7,6 +7,12 @@
  *            For more information about which c-functions
  *            need which of these lowlevel functions
  *            please consult the Newlib libc-manual
+ *
+ * 【文件作用】newlib 的底层系统调用桩：把标准库的 read/write 等映射到 MCU 上。
+ *             其中 _write() 会逐字节调用弱符号 __io_putchar()；本工程没有重写它，
+ *             且业务日志统一走 App_USART1_Printf()，因此 printf 实际不会输出。
+ * 【所属层次】C 运行库适配层（app/Core），由 CubeMX 生成。
+ * 【用户改动】无，保持生成原样；这些桩函数基本返回失败或空实现，属正常现象。
  ******************************************************************************
  * @attention
  *

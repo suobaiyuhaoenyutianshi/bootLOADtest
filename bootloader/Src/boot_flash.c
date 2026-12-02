@@ -16,6 +16,11 @@
  *   - 升级开始时写 UPDATING；
  *   - 升级成功、CRC 和 App 向量都校验通过后写 VALID；
  *   - 中途掉电，Boot 读到 UPDATING，就不会跳到半截 App。
+ *
+ * 逻辑主线：
+ *   BootCore_Init() -> ReadMeta() 决定能否跳 App
+ *   -> HandleData() -> InvalidateMeta() + WritePage() 逐页落盘
+ *   -> HandleEnd() -> FlushPartialPage() -> WriteMeta(VALID)。
  */
 
 #include "boot_flash.h"
@@ -33,6 +38,10 @@
  *
  * check = magic ^ version ^ state ^ app_len ^ app_crc ^ 常量
  * 任意一个字段变化，check 都会变化。
+ *
+ * @param meta 待校验的 Meta
+ * @retval 5 个字段与常量异或后的 32 位校验值
+ * @note 纯 RAM 计算，无阻塞，任意上下文可调用。
  */
 static uint32_t BootMeta_Check(const BootMeta *meta)
 {
@@ -47,6 +56,10 @@ static uint32_t BootMeta_Check(const BootMeta *meta)
  *   - 不允许写 Boot 区（0x08000000~0x08003FFF），否则会把自己擦掉；
  *   - 不允许越过 Meta 页；
  *   - 地址必须 2 KB 对齐，因为 F103 按页擦除。
+ *
+ * @param addr 待检查的 Flash 地址
+ * @retval 1=是 App 区内的合法页首；0=越界/落在 Boot 区/未对齐
+ * @note 纯地址判断，无阻塞，任意上下文可调用。
  */
 static int BootFlash_IsAppPage(uint32_t addr)
 {
@@ -69,6 +82,11 @@ static int BootFlash_IsAppPage(uint32_t addr)
  *   -> FLASH_EraseInitTypeDef 填类型/页地址/页数
  *   -> HAL_FLASHEx_Erase()
  *   -> HAL_FLASH_Lock()
+ *
+ * @param addr 页首地址（2 KB 对齐）
+ * @retval 0=成功；-1=参数错误或擦除失败
+ * @note 擦一页约 20~40 ms，期间 CPU 停住；只能在主循环调用，
+ *       绝不能在中断里调用。Boot 区永远不允许擦。
  */
 int BootFlash_ErasePage(uint32_t addr)
 {
@@ -119,6 +137,12 @@ int BootFlash_ErasePage(uint32_t addr)
  *   - 编程：2 字节半字，可以只写前 len 字节。
  * 所以 len < 2 KB 时，本函数仍是“整页擦除 + 只编程前 len 字节”，
  * 页内剩余部分不编程，保持擦除态 0xFF。
+ *
+ * @param addr App 页首地址（2 KB 对齐）
+ * @param data 数据源，不能为 NULL
+ * @param len  有效字节数（<= 2 KB）
+ * @retval 0=成功；-1=参数非法、擦除失败或编程中途失败
+ * @note 先擦后写，整页耗时 20~40 ms；只能在主循环调用，不能进中断。
  */
 int BootFlash_WritePage(uint32_t addr, const uint8_t *data, uint16_t len)
 {
@@ -174,6 +198,11 @@ int BootFlash_WritePage(uint32_t addr, const uint8_t *data, uint16_t len)
  *   1 空白   -> 用户用 ST-Link 直接烧过 App，还没走过升级流程，
  *               允许把“App 向量合法”当作可跳转；
  *   2 损坏   -> 不能信任，必须停在升级模式，等待重新升级。
+ *
+ * @param meta 输出结构；为 NULL 时直接返回 1
+ * @retval 0=合法；1=整页空白；2=损坏
+ * @note 只读 Flash + RAM 校验，无阻塞，任意上下文可调用；
+ *       返回 1/2 时会把 *meta 清零。
  */
 int BootFlash_ReadMeta(BootMeta *meta)
 {
@@ -214,6 +243,10 @@ int BootFlash_ReadMeta(BootMeta *meta)
  * 写入顺序：先擦整页，再按半字写 24 字节。
  * 如果擦除或写入中途掉电，Meta 可能是空白或半写；
  * 下次启动 BootFlash_ReadMeta() 会返回 1 或 2，Boot 不会误跳。
+ *
+ * @param meta 待写内容（magic/version/check 会在这里自动补齐）
+ * @retval 0=成功；-1=参数为空、擦除失败或编程失败
+ * @note 先擦 Meta 页再按半字写，耗时 20~40 ms；只能在主循环调用。
  */
 int BootFlash_WriteMeta(const BootMeta *meta)
 {
@@ -268,7 +301,10 @@ int BootFlash_WriteMeta(const BootMeta *meta)
  * “作废”不是把 Meta 擦掉，而是把 state 改成 UPDATING（=0）：
  * 让 BootCore_Init() 下次上电时认为 App 不可信，不自动跳转。
  *
- * @return 0=成功（本来就已经是 UPDATING 也算成功）；-1=写 Flash 失败
+ * @param 无
+ * @retval 0=成功（原本已是 UPDATING 也算成功）；-1=写 Flash 失败
+ * @note 幂等；最坏情况要擦写 Meta 页（20~40 ms），只能在主循环调用，
+ *       不能在中断里调用。
  */
 int BootFlash_InvalidateMeta(void)
 {

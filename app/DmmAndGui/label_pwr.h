@@ -1,5 +1,8 @@
 /*
- * label_pwr.h
+ * label_pwr.h —— 稳压电源电压标签接口
+ *
+ * 【文件作用】声明电源电压标签的重绘入口。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
  *
  *  Created on: Apr 9, 2026
  *      Author: liuyu

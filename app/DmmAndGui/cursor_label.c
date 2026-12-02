@@ -1,5 +1,11 @@
 /*
- * cursor_label.c
+ * cursor_label.c —— 游标读数标签
+ *
+ * 【文件作用】把游标百分比位置换算成实际时间/电压，并连同 ΔX/ΔY 一起显示到屏上。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
+ * 【调用关系】LCD 任务在 CURSOR_LABEL_REPAINT_BIT 时调用 RepaintCursorLabel()；
+ *             本文件读取 cursor_panel 的百分比与 scale_panel 的缩放比，
+ *             调用 lcd.c 的 LCD_GetXCursorValue/LCD_GetYCursorValue 做换算。
  *
  *  Created on: May 1, 2026
  *      Author: liuyu
@@ -11,6 +17,12 @@
 #include "cursor_panel.h"
 
 // @作用：重绘游标标签
+/**
+ * @brief 重绘游标标签：显示 X1/X2/Y1/Y2 的实际值及 ΔX、ΔY。
+ * @param 无
+ * @retval 无
+ * @note 由 LCD 任务调用；只读状态，绘制坐标均为 LCD 逻辑坐标。
+ */
 void RepaintCursorLabel(void)
 {
 	float xScale = fGetXScale(); // X轴向缩放比

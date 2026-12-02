@@ -1,5 +1,8 @@
 /*
- * WaveformPanel.h
+ * waveform_panel.h —— 波形显示面板接口
+ *
+ * 【文件作用】声明波形面板的重绘入口。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
  *
  *  Created on: May 1, 2026
  *      Author: liuyu

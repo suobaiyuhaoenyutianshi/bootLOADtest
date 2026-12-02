@@ -21,6 +21,13 @@
  *   boot_can ：链接 port_can.c，通过 CAN1 升级
  *   两者共用 boot_core.c / boot_flash.c / boot_proto.c，
  *   所以 Flash 写入和掉电保护只有一份代码。
+ *
+ * 逻辑主线：
+ *   BootCore_Init() 决定“等升级还是 3 秒后跳 App”
+ *   -> BootCore_Task() 非阻塞收帧
+ *   -> BootCore_HandleFrame() 按 CMD 分发
+ *   -> boot_flash.c 落盘并用 Meta 做掉电保护
+ *   -> HandleEnd() 校验通过后写 Meta=VALID 并跳 App。
  */
 
 #ifndef BOOT_H
@@ -152,12 +159,39 @@ typedef struct
 
 /* ============================ 工具函数 ============================ */
 
-/* 帧级 CRC16：CCITT-FALSE，poly=0x1021，init=0xFFFF，不取反 */
+/**
+ * @brief 帧级 CRC16（CCITT-FALSE）。
+ * @param data 数据首地址
+ * @param len  字节数
+ * @retval 16 位 CRC；poly=0x1021，init=0xFFFF，不取反
+ * @note 纯 RAM 计算，无阻塞、不访问外设，可在中断上下文调用。
+ */
 uint16_t BootCrc16(const uint8_t *data, uint32_t len);
 
-/* 整包 CRC32：poly=0xEDB88320，init=0xFFFFFFFF，Finish 时取反 */
+/**
+ * @brief 取整包 CRC32 的初值。
+ * @param 无
+ * @retval 0xFFFFFFFF（标准 CRC32 初始中间值）
+ * @note 纯常量返回，可在任意上下文调用。
+ */
 uint32_t BootCrc32Start(void);
+
+/**
+ * @brief 增量更新整包 CRC32。
+ * @param crc  上一次的中间值（首次传 BootCrc32Start()）
+ * @param data 新数据
+ * @param len  字节数
+ * @retval 更新后的中间值；poly=0xEDB88320
+ * @note 纯 RAM 计算，无阻塞；每帧调用一次，避免缓存整个 App。
+ */
 uint32_t BootCrc32Update(uint32_t crc, const uint8_t *data, uint32_t len);
+
+/**
+ * @brief 整包 CRC32 收尾。
+ * @param crc 增量计算得到的中间值
+ * @retval 按标准取反后的最终 CRC32
+ * @note 纯计算，可在任意上下文调用；只允许在 END 校验时调用一次。
+ */
 uint32_t BootCrc32Finish(uint32_t crc);
 
 /**
@@ -166,16 +200,56 @@ uint32_t BootCrc32Finish(uint32_t crc);
  * 布局：AA 55 | CMD | LEN(2, LE) | PAYLOAD | CRC16(2, LE)
  * CRC 覆盖 CMD+LEN+PAYLOAD，不覆盖 AA55。
  *
- * @return 写入 out 的字节数；0 表示参数错误或 out 不够大
+ * @param frame    待编码的帧
+ * @param out      输出缓冲区
+ * @param out_size 输出缓冲区大小（至少 frame->len + 7）
+ * @retval 写入 out 的字节数；0 表示参数错误或 out 不够大
+ * @note 纯内存拷贝 + CRC 计算，无阻塞，可在任意上下文调用。
  */
 uint16_t BootFrame_Encode(const BootFrame *frame, uint8_t *out, uint16_t out_size);
 
 /* 日志：两个版本都通过 USART1(PA9) 输出，115200 8N1。
  * UART 版与升级数据共用同一个串口；日志是 ASCII，不会和 0xAA55 帧头冲突。 */
+
+/**
+ * @brief 初始化日志串口 USART1（PA9/PA10，115200 8N1）。
+ * @param 无
+ * @retval 无
+ * @note 必须在 g_bootPort.Init() 之前调用；内部 HAL_UART_Init 会短暂阻塞，
+ *       只能在 main 初始化阶段调用，不能放中断。
+ */
 void BootLog_Init(void);
+
+/**
+ * @brief 输出一个以 '\0' 结尾的字符串。
+ * @param s 字符串；NULL 时直接忽略
+ * @retval 无
+ * @note 底层是阻塞发送（最长 200 ms），只能在主循环/初始化阶段调用。
+ */
 void BootLog_Str(const char *s);
+
+/**
+ * @brief 输出 8 位十六进制（固定 8 个字符，不足补 0）。
+ * @param value 待打印的 32 位值（地址/CRC/长度）
+ * @retval 无
+ * @note 阻塞发送 8 字节，只能在主循环/初始化阶段调用。
+ */
 void BootLog_Hex(uint32_t value);
+
+/**
+ * @brief 输出十进制（无前导零）。
+ * @param value 待打印的 32 位值
+ * @retval 无
+ * @note 阻塞发送，只能在主循环/初始化阶段调用。
+ */
 void BootLog_Dec(uint32_t value);
+
+/**
+ * @brief 输出 CRLF 换行。
+ * @param 无
+ * @retval 无
+ * @note 阻塞发送 2 字节，只能在主循环/初始化阶段调用。
+ */
 void BootLog_Line(void);
 
 #endif /* BOOT_H */

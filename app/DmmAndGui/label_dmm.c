@@ -1,5 +1,10 @@
 /*
- * label_dmm.c
+ * label_dmm.c —— 数字万用表读数标签
+ *
+ * 【文件作用】在屏幕底部左侧显示当前挡位与测量值（电压 V / 电阻 R）。
+ * 【所属层次】应用 UI 层（app/DmmAndGui）。
+ * 【调用关系】LCD 任务在 DMM_LABLE_REPAINT_BIT 时调用 DMMLabel_Repaint()；
+ *             数据来自 dmm.c 的 xDMMGetData()（最近一次换算结果）。
  *
  *  Created on: Apr 7, 2026
  *      Author: liuyu
@@ -10,7 +15,14 @@
 #include "app_usart1_dma.h"
 //
 // @作用：重绘数字万用表标签
+// @说明：挡位字符串数组的下标与 DMMRange_t 枚举一一对应，新增挡位时两处必须同步。
 //
+/**
+ * @brief 重绘万用表标签：先铺底、再打印挡位名与测量值。
+ * @param 无
+ * @retval 无
+ * @note 由 LCD 任务调用；xDMMGetData 在 RTOS 下可能阻塞等待邮箱，故不能在中断调用。
+ */
 void DMMLabel_Repaint(void)
 {
 	 
