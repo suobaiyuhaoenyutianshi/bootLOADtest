@@ -14,3 +14,17 @@ temp/
 # 系统垃圾
 Thumbs.db
 desktop.ini
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 第三方 HAL/CMSIS 源码（非核心代码，不纳入仓库跟踪）
+shared/third_party/
+third_party/
+
+# Trae 生成的 HTML 分享包
+.trae-html-share-packages/
+
+# 嵌套 Git 仓库的历史备份（仅本地保留）
+.git-nested-backup/

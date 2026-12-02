@@ -1,0 +1,2469 @@
+<!-- 嵌入式状态机学习笔记 · 以本项目 Bootloader / OTA / 按键代码为例 -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>嵌入式状态机（FSM）学习笔记 · 从 if-else 到可验证的状态机</title>
+<style>
+:root{
+  --bg:#f4f1e9;
+  --bg2:#fffdf7;
+  --ink:#1e2a30;
+  --muted:#5f6b70;
+  --rule:#d9d2c2;
+  --accent:#0f766e;
+  --accent2:#b45309;
+  --accent-soft:rgba(15,118,110,.09);
+  --accent2-soft:rgba(180,83,9,.09);
+  --danger:#9f1239;
+  --danger-soft:rgba(159,18,57,.07);
+  --sans:"Work Sans","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
+  --mono:"JetBrains Mono","Cascadia Code","Consolas","Courier New",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:var(--mono);font-size:.88em;background:rgba(30,42,48,.06);padding:.12em .35em;border-radius:4px}
+pre{margin:0;padding:1.15rem 1.25rem;overflow-x:auto;background:#182228;color:#e9e6dc;font-family:var(--mono);font-size:.82rem;line-height:1.68;border-radius:0 0 8px 8px;tab-size:4}
+pre code{background:none;padding:0;color:inherit;font-size:inherit}
+.code-block{border:1px solid #2c3b42;border-radius:8px;margin:1.4rem 0;overflow:hidden;background:#182228}
+.code-head{display:flex;justify-content:space-between;gap:1rem;padding:.55rem .9rem;background:#223037;color:#b9c7c9;font-family:var(--mono);font-size:.72rem;letter-spacing:.04em}
+.code-head span:last-child{color:#7fa6a1;text-align:right}
+
+.hero{background:var(--ink);color:#fbf8ef;padding:3.4rem 2rem 2.6rem;border-bottom:5px solid var(--accent)}
+.hero-inner{max-width:1260px;margin:0 auto}
+.eyebrow{font-family:var(--mono);font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;color:#8fc6bf;margin-bottom:1rem}
+.hero h1{font-size:clamp(2rem,4.6vw,4rem);line-height:1.12;letter-spacing:-.03em;margin:0 0 1rem;font-weight:700}
+.hero .lede{max-width:980px;color:#cdd7d4;font-size:1.02rem;margin:0 0 1.4rem}
+.chips{display:flex;flex-wrap:wrap;gap:.5rem}
+.chip{font-family:var(--mono);font-size:.7rem;letter-spacing:.03em;border:1px solid rgba(255,255,255,.22);color:#e8efec;padding:.32rem .6rem;border-radius:999px}
+.chip b{color:#8fc6bf;font-weight:700}
+
+.shell{max-width:1260px;margin:0 auto;display:grid;grid-template-columns:260px minmax(0,1fr);gap:2.6rem;padding:2.2rem 1.6rem 4rem}
+.toc{position:sticky;top:1.2rem;align-self:start;max-height:calc(100vh - 2.4rem);overflow:auto;border-right:1px solid var(--rule);padding-right:1.2rem}
+.toc-title{font-family:var(--mono);font-size:.68rem;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 .8rem}
+.toc ol{list-style:none;margin:0;padding:0;counter-reset:toc}
+.toc li{counter-increment:toc;margin:.15rem 0}
+.toc a{display:block;padding:.32rem .4rem .32rem 1.9rem;position:relative;color:var(--muted);font-size:.83rem;line-height:1.4;border-radius:4px}
+.toc a::before{content:counter(toc,decimal-leading-zero);position:absolute;left:.25rem;font-family:var(--mono);font-size:.65rem;color:#9aa5a1}
+.toc a:hover{background:var(--accent-soft);color:var(--accent);text-decoration:none}
+
+main{min-width:0}
+.section{margin:0 0 3.2rem;scroll-margin-top:1rem}
+.section-head{display:flex;align-items:baseline;gap:.8rem;border-bottom:2px solid var(--ink);padding-bottom:.55rem;margin-bottom:1.2rem}
+.section-num{font-family:var(--mono);font-size:.78rem;color:var(--accent);letter-spacing:.08em;white-space:nowrap}
+h2{font-size:clamp(1.35rem,2.6vw,1.85rem);line-height:1.28;margin:0;letter-spacing:-.02em}
+h3{font-size:1.12rem;line-height:1.4;margin:1.9rem 0 .55rem;color:var(--accent2);letter-spacing:-.01em}
+h4{font-size:.98rem;margin:1.3rem 0 .35rem;color:var(--ink)}
+p{margin:.7rem 0}
+ul,ol{margin:.65rem 0 .9rem;padding-left:1.35rem}
+li{margin:.28rem 0}
+.small{font-size:.86rem;color:var(--muted)}
+.mono{font-family:var(--mono)}
+.center{text-align:center}
+mark.key{background:none;color:var(--accent);font-weight:700}
+strong{font-weight:700}
+
+.table-wrap{overflow-x:auto;overflow-y:auto;max-height:620px;border:1px solid var(--rule);border-radius:8px;margin:1.2rem 0;background:var(--bg2)}
+table{width:100%;border-collapse:collapse;font-size:.84rem;line-height:1.58}
+thead th{position:sticky;top:0;background:#e9e4d8;color:var(--ink);text-align:left;font-weight:700;padding:.62rem .7rem;border-bottom:1px solid var(--rule);z-index:1}
+tbody td{padding:.56rem .7rem;border-bottom:1px solid #e9e3d6;vertical-align:top}
+tbody tr:nth-child(even){background:rgba(255,255,255,.45)}
+tbody tr:last-child td{border-bottom:none}
+td code,th code{white-space:nowrap}
+.table-note{font-size:.78rem;color:var(--muted);margin-top:-.6rem}
+
+.callout{border-left:4px solid var(--accent);background:var(--accent-soft);padding:.9rem 1rem;margin:1.2rem 0;border-radius:0 6px 6px 0}
+.callout.warn{border-left-color:var(--accent2);background:var(--accent2-soft)}
+.callout.danger{border-left-color:var(--danger);background:var(--danger-soft)}
+.callout .label{display:block;font-family:var(--mono);font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:.25rem}
+.callout.warn .label{color:var(--accent2)}
+.callout.danger .label{color:var(--danger)}
+.callout p:last-child{margin-bottom:0}
+
+.metric-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.8rem;margin:1.3rem 0}
+.metric{background:var(--bg2);border:1px solid var(--rule);border-top:3px solid var(--accent);padding:.85rem .9rem;border-radius:6px}
+.metric .num{font-family:var(--mono);font-size:1.25rem;font-weight:700;color:var(--accent);line-height:1.1}
+.metric .lab{font-size:.73rem;color:var(--muted);margin-top:.25rem;line-height:1.4}
+
+.formula{background:#182228;color:#e9e6dc;border-radius:8px;padding:1rem 1.15rem;margin:1.2rem 0;font-family:var(--mono);font-size:.86rem;line-height:1.8;overflow-x:auto}
+.formula .hl{color:#8fc6bf;font-weight:700}
+.formula .warn{color:#f0b36b}
+.formula .dim{color:#93a4a7}
+
+figure.diagram{margin:1.6rem 0;text-align:center}
+figure.diagram svg{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:8px;background:var(--bg2)}
+figure.diagram figcaption{font-size:.78rem;color:var(--muted);margin-top:.5rem}
+.svg-state{fill:var(--bg2);stroke:var(--accent);stroke-width:1.6}
+.svg-state2{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6}
+.svg-state3{fill:var(--accent2-soft);stroke:var(--accent2);stroke-width:1.6}
+.svg-danger{fill:var(--danger-soft);stroke:var(--danger);stroke-width:1.6}
+.svg-st{fill:var(--ink);font-family:var(--sans);font-size:13px;font-weight:700}
+.svg-ss{fill:var(--muted);font-family:var(--mono);font-size:10px}
+.svg-t{fill:var(--ink);font-family:var(--sans);font-size:13px}
+.svg-note{fill:var(--muted);font-family:var(--sans);font-size:11px}
+.svg-edge{stroke:var(--accent);stroke-width:1.6;fill:none}
+.svg-edge2{stroke:var(--accent2);stroke-width:1.6;fill:none}
+.svg-edge3{stroke:var(--danger);stroke-width:1.6;fill:none}
+.svg-label{fill:var(--accent2);font-family:var(--mono);font-size:10.5px}
+.svg-label2{fill:var(--muted);font-family:var(--mono);font-size:10.5px}
+
+.annot{background:var(--bg2);border:1px dashed var(--rule);border-radius:8px;padding:.9rem 1rem .9rem 1.2rem;margin:1rem 0}
+.annot .annot-title{font-family:var(--mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:.35rem}
+.annot ol{margin:.2rem 0 0;padding-left:1.3rem}
+.annot li{font-size:.86rem;margin:.3rem 0}
+
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:.9rem;margin:1.2rem 0}
+.card{background:var(--bg2);border:1px solid var(--rule);border-radius:8px;padding:.95rem 1rem}
+.card h4{margin:0 0 .35rem;color:var(--accent)}
+.card p{font-size:.84rem;color:var(--muted);margin:0}
+.card.warnb{border-top:3px solid var(--accent2)}
+.card.warnb h4{color:var(--accent2)}
+
+.checklist{list-style:none;padding-left:0;margin:1rem 0}
+.checklist li{position:relative;padding-left:1.7rem;margin:.5rem 0;font-size:.9rem}
+.checklist li::before{content:"□";position:absolute;left:.2rem;top:-.05rem;color:var(--accent);font-size:1.05rem;font-weight:700}
+
+.qa{border:1px solid var(--rule);border-radius:8px;margin:1rem 0;background:var(--bg2);overflow:hidden}
+.qa .q{background:#e9e4d8;padding:.6rem .85rem;font-weight:700;font-size:.9rem}
+.qa .a{padding:.7rem .9rem;font-size:.88rem}
+.qa .a p:first-child{margin-top:0}
+.qa .a p:last-child{margin-bottom:0}
+
+footer{border-top:1px solid var(--rule);padding:1.5rem 1.6rem 2.5rem;text-align:center;color:var(--muted);font-size:.8rem}
+
+@media (max-width:980px){
+  .shell{grid-template-columns:1fr;padding:1.2rem 1rem 3rem}
+  .toc{position:static;max-height:none;border-right:none;border-bottom:1px solid var(--rule);padding-right:0;padding-bottom:1rem;margin-bottom:.5rem}
+  .toc ol{columns:2;column-gap:1rem}
+  .metric-grid{grid-template-columns:repeat(2,1fr)}
+  .cards{grid-template-columns:1fr}
+}
+@media print{
+  body{background:#fff}
+  .toc{display:none}
+  .shell{display:block;max-width:none;padding:0}
+  .hero{background:#fff;color:#000;border-bottom:2px solid #000}
+  .hero .lede,.chip{color:#333}
+  .code-block,figure.diagram,.qa,.card{break-inside:avoid}
+  a{color:#000;text-decoration:underline}
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <div class="eyebrow">Embedded State Machine Notes · FSM / HSM / Event-Driven</div>
+    <h1>嵌入式状态机：<br>从一堆 if-else 到可验证的 FSM</h1>
+    <p class="lede">
+      这份笔记不孤立讲概念，而是把状态机的“状态、事件、守卫、动作、迁移”逐一落到本项目真实代码上：
+      Bootloader 顶层升级状态机、UART 逐字节解析状态机、C8T6 转发状态机、按键扫描的隐式状态机。
+      每一个代码块都说明“为什么这样写”，并给出可以直接对照的状态图和迁移表。
+    </p>
+    <div class="chips">
+      <span class="chip"><b>MCU</b> STM32F103RCT6</span>
+      <span class="chip"><b>RTOS</b> FreeRTOS</span>
+      <span class="chip"><b>协议</b> UART / CAN</span>
+      <span class="chip"><b>语言</b> C99</span>
+      <span class="chip"><b>关键词</b> FSM · 表驱动 · 函数指针 · 消抖</span>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="toc" aria-label="目录">
+    <p class="toc-title">Contents</p>
+    <ol>
+      <li><a href="#sec01">为什么需要状态机</a></li>
+      <li><a href="#sec02">状态机的五要素与两种模型</a></li>
+      <li><a href="#sec03">C 语言三种主流写法</a></li>
+      <li><a href="#sec04">实战一：Bootloader 升级状态机</a></li>
+      <li><a href="#sec05">实战二：UART 逐字节解析状态机</a></li>
+      <li><a href="#sec06">实战三：C8T6 转发状态机</a></li>
+      <li><a href="#sec07">实战四：按键扫描与消抖</a></li>
+      <li><a href="#sec08">进阶：层次状态机与事件驱动</a></li>
+      <li><a href="#sec09">设计检查清单与常见坑</a></li>
+      <li><a href="#sec10">面试怎么讲 + 参考资料</a></li>
+    </ol>
+  </nav>
+
+  <main>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec01">
+      <div class="section-head">
+        <span class="section-num">01</span>
+        <h2>为什么需要状态机：从“标志位地狱”说起</h2>
+      </div>
+
+      <p>
+        假设不用状态机，Bootloader 的升级流程通常会被写成一堆布尔标志：
+        <code>started</code>、<code>got_len</code>、<code>receiving</code>、<code>crc_ok</code>、
+        <code>flash_dirty</code>、<code>wait_ack</code>……每增加一个条件，就多一个 <code>if</code>。
+        代码能跑，但会逐渐出现三个问题：
+      </p>
+      <ul>
+        <li><strong>状态组合爆炸</strong>：<code>started=1</code> 且 <code>got_len=0</code> 到底算不算合法？只能靠人脑记。</li>
+        <li><strong>非法状态无法拦截</strong>：某次异常让两个互斥标志同时为 1，程序进入“既在接收又已完成”的鬼状态。</li>
+        <li><strong>无法画图、无法测试</strong>：没人能说清一共有多少种情况，更没法穷举事件序列做单元测试。</li>
+      </ul>
+
+      <p>
+        状态机的核心价值只有一句话：<mark class="key">把“现在处于什么阶段”变成一个显式的、受控的变量，并规定每个阶段只接受哪些事件。</mark>
+        这样代码结构就能和状态图一一对应，异常路径也能被显式处理。
+      </p>
+
+      <div class="callout">
+        <span class="label">一句话定义</span>
+        <p>
+          有限状态机（Finite State Machine，FSM）是一个五元组：
+          <strong>状态集合</strong>、<strong>事件集合</strong>、<strong>迁移规则</strong>、
+          <strong>初始状态</strong>、<strong>动作</strong>。
+          在任意时刻，系统只处于一个状态；收到事件后，按迁移规则决定“留在原状态”还是“切到新状态”，并执行相应动作。
+        </p>
+      </div>
+
+      <h3>1.1 不用状态机的写法长什么样</h3>
+      <p>下面这段“伪代码”在本项目里并不存在，但它代表了很多初学者的真实写法：</p>
+      <div class="code-block">
+        <div class="code-head"><span>反面示例</span><span>标志位互相纠缠</span></div>
+<pre><code>/* 反面示例：不要这样写 */
+static uint8_t started;      /* 收到 START */
+static uint8_t receiving;    /* 正在收 DATA */
+static uint8_t done;         /* 升级完成 */
+static uint8_t error;        /* 出错了 */
+
+void on_frame(Frame *f)
+{
+    if (!started &amp;&amp; f-&gt;cmd == CMD_START) {
+        started = 1;
+        receiving = 1;
+    } else if (receiving &amp;&amp; f-&gt;cmd == CMD_DATA) {
+        /* 收数据 */
+    } else if (receiving &amp;&amp; f-&gt;cmd == CMD_END) {
+        receiving = 0;
+        done = 1;
+    } else if (error) {
+        /* error 和 done 同时为 1 怎么办？没人知道 */
+    }
+    /* 如果 START 丢了，DATA 来了：上面的分支全部不成立，帧被静默丢弃 */
+}</code></pre>
+      </div>
+      <p>
+        问题不在 <code>if</code> 本身，而在于<strong>状态是分散的、可以任意组合的</strong>。
+        状态机把这些布尔量合并成一个枚举，非法组合从“可能发生”变成“根本无法表示”。
+      </p>
+
+      <h3>1.2 状态机带来的四个直接收益</h3>
+      <div class="cards">
+        <div class="card">
+          <h4>可枚举</h4>
+          <p>状态数量固定，能画出完整状态图，评审时一眼看出有没有漏掉的迁移。</p>
+        </div>
+        <div class="card">
+          <h4>可防守</h4>
+          <p>每个状态都能明确回答“这个事件我不接受”，并统一回错误码，而不是静默丢帧。</p>
+        </div>
+        <div class="card">
+          <h4>可测试</h4>
+          <p>把事件序列喂给状态机，断言最终状态与动作调用次数，不需要真实硬件。</p>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <h4>可移植</h4>
+          <p>状态机只依赖“事件”和“动作接口”，换 UART/CAN、换 RTOS 时核心逻辑不用改。</p>
+        </div>
+        <div class="card">
+          <h4>可复盘</h4>
+          <p>串口日志打印“状态 A + 事件 E → 状态 B”，现场问题能按时间线还原。</p>
+        </div>
+        <div class="card">
+          <h4>可扩展</h4>
+          <p>新增“暂停/恢复/重试”时，加状态和迁移即可，不用在原有 if 里继续打补丁。</p>
+        </div>
+      </div>
+
+      <h3>1.3 什么时候不该用状态机</h3>
+      <p>
+        状态机不是银弹。下面这些场景直接写顺序代码更清楚：
+      </p>
+      <ul>
+        <li>纯线性流程，没有分支和回退，例如“上电→初始化时钟→初始化串口”。</li>
+        <li>只有一个开关量，例如“LED 亮/灭”，一个布尔变量就够了。</li>
+        <li>状态少于 3 个且永远不会扩展，强行套 FSM 反而增加阅读成本。</li>
+      </ul>
+      <p class="small">
+        判断标准：<strong>是否存在“同一事件在不同阶段要有不同反应”</strong>。
+        如果答案是“是”，就值得用状态机；如果所有事件在任何时候处理方式都一样，就不需要。
+      </p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec02">
+      <div class="section-head">
+        <span class="section-num">02</span>
+        <h2>状态机的五要素与两种模型</h2>
+      </div>
+
+      <h3>2.1 五要素：状态、事件、守卫、动作、迁移</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>要素</th><th>英文</th><th>含义</th><th>本项目例子</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>状态</strong></td><td>State</td>
+              <td>系统当前所处的阶段，任意时刻只有一个。</td>
+              <td><code>BOOT_ST_WAIT / RECV / DONE</code></td>
+            </tr>
+            <tr>
+              <td><strong>事件</strong></td><td>Event</td>
+              <td>触发状态机处理的外部或内部事情。</td>
+              <td>收到 <code>START / DATA / END / ABORT</code>，或 5 s 接收超时</td>
+            </tr>
+            <tr>
+              <td><strong>守卫</strong></td><td>Guard</td>
+              <td>迁移前必须满足的条件，不满足就不迁移。</td>
+              <td><code>app_len &gt; 0 &amp;&amp; app_len &lt;= BOOT_APP_MAX_SIZE</code></td>
+            </tr>
+            <tr>
+              <td><strong>动作</strong></td><td>Action</td>
+              <td>迁移时执行的操作，例如置标志、发 ACK、写 Flash。</td>
+              <td><code>BootCore_ResetRx()</code>、<code>BootCore_SendAck()</code></td>
+            </tr>
+            <tr>
+              <td><strong>迁移</strong></td><td>Transition</td>
+              <td>“当前状态 + 事件 + 守卫 → 下一状态 + 动作”的规则。</td>
+              <td><code>RECV + END(校验通过) → DONE</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="diagram">
+        <svg viewBox="0 0 920 330" role="img" aria-label="状态机五要素示意图">
+          <defs>
+            <marker id="arrA" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#0f766e"/>
+            </marker>
+            <marker id="arrB" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#b45309"/>
+            </marker>
+          </defs>
+
+          <circle cx="35" cy="150" r="9" fill="#0f766e"/>
+          <line x1="44" y1="150" x2="92" y2="150" class="svg-edge" marker-end="url(#arrA)"/>
+
+          <rect x="96" y="112" width="180" height="76" rx="12" class="svg-state"/>
+          <text x="186" y="143" text-anchor="middle" class="svg-st">IDLE</text>
+          <text x="186" y="163" text-anchor="middle" class="svg-ss">空闲状态</text>
+
+          <rect x="372" y="112" width="180" height="76" rx="12" class="svg-state2"/>
+          <text x="462" y="143" text-anchor="middle" class="svg-st">RUN</text>
+          <text x="462" y="163" text-anchor="middle" class="svg-ss">运行状态</text>
+
+          <rect x="648" y="112" width="180" height="76" rx="12" class="svg-state3"/>
+          <text x="738" y="143" text-anchor="middle" class="svg-st">ERROR</text>
+          <text x="738" y="163" text-anchor="middle" class="svg-ss">错误状态</text>
+
+          <path d="M276,150 L368,150" class="svg-edge" marker-end="url(#arrA)"/>
+          <text x="322" y="132" text-anchor="middle" class="svg-label">EV_START</text>
+          <text x="322" y="176" text-anchor="middle" class="svg-label2">[len 合法] / 初始化</text>
+
+          <path d="M552,150 L644,150" class="svg-edge2" marker-end="url(#arrB)"/>
+          <text x="598" y="132" text-anchor="middle" class="svg-label">EV_FAULT</text>
+          <text x="598" y="176" text-anchor="middle" class="svg-label2">[故障] / 停机</text>
+
+          <path d="M738,188 L738,250 L186,250 L186,192" class="svg-edge2" marker-end="url(#arrB)"/>
+          <text x="462" y="270" text-anchor="middle" class="svg-label">EV_RESET / 清理现场，回到 IDLE</text>
+
+          <path d="M462,108 C462,66 522,66 522,108" class="svg-edge" marker-end="url(#arrA)"/>
+          <text x="492" y="54" text-anchor="middle" class="svg-label">EV_TICK [保持运行] / 业务动作</text>
+
+          <text x="30" y="300" class="svg-note">实心圆 = 初始状态；箭头 = 迁移；方括号 = 守卫条件；斜杠后 = 动作</text>
+        </svg>
+        <figcaption>图 2-1　一个最小状态机的构成：状态是节点，事件+守卫是边，动作写在边上</figcaption>
+      </figure>
+
+      <h3>2.2 Moore 型与 Mealy 型：动作到底跟谁走</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>模型</th><th>输出（动作）由什么决定</th><th>代码特征</th><th>适合场景</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Moore</strong></td>
+              <td>只由当前状态决定</td>
+              <td>进入状态后统一执行 <code>on_enter</code>；状态内周期执行 <code>on_run</code></td>
+              <td>状态本身就是“输出”，例如 LED 常亮、继电器吸合</td>
+            </tr>
+            <tr>
+              <td><strong>Mealy</strong></td>
+              <td>由当前状态 + 当前事件共同决定</td>
+              <td><code>switch (state)</code> 里再判断 <code>event</code>，动作写在迁移分支里</td>
+              <td>协议处理、命令响应：同一状态下不同事件做不同事</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        本项目的 Bootloader 状态机是典型的 <strong>Mealy 型</strong>：
+        在 <code>BOOT_ST_RECV</code> 状态下，收到 <code>DATA</code>、<code>END</code>、<code>ABORT</code>
+        分别做完全不同的事情，所以动作必须和事件绑定。
+        而按键扫描更像 <strong>Moore 型</strong>：处于“已按下”状态时，输出就是“按下”，
+        只在“进入按下状态”的瞬间发一次事件。
+      </p>
+
+      <div class="callout warn">
+        <span class="label">易错点</span>
+        <p>
+          “进入状态时做一次”和“状态持续期间一直做”是两件事。
+          例如进 <code>RUN</code> 时启动 PWM（entry action），和每 1 ms 在 <code>RUN</code> 里更新占空比（run action），
+          必须分开写；否则会在每次事件到来时重复初始化硬件。
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec03">
+      <div class="section-head">
+        <span class="section-num">03</span>
+        <h2>C 语言三种主流写法：switch、表驱动、函数指针</h2>
+      </div>
+
+      <p>
+        状态机的数学模型只有一套，但落到 C 语言有三种常见实现。
+        它们没有绝对优劣，关键是和状态数量、事件密度、是否需要多实例匹配。
+      </p>
+
+      <h3>3.1 写法 A：switch-case（最直观）</h3>
+      <p>
+        一个 <code>enum</code> 表示状态，一个 <code>switch</code> 分派当前状态；
+        如果同一状态下不同事件行为不同，再在 <code>case</code> 里嵌套一层 <code>switch</code>。
+        适合状态少、逻辑差异大的场景，也是阅读别人代码时最常见的写法。
+      </p>
+
+      <div class="code-block">
+        <div class="code-head"><span>fsm_switch.c</span><span>写法 A：switch-case 完整示例</span></div>
+<pre><code>#include &lt;stdint.h&gt;
+
+/* 1. 状态：用 enum 而不是裸数字，编译器才能帮你检查拼写 */
+typedef enum {
+    DOOR_CLOSED = 0,   /* 门关好 */
+    DOOR_OPENING,      /* 正在开 */
+    DOOR_OPEN,         /* 完全打开 */
+    DOOR_CLOSING,      /* 正在关 */
+    DOOR_FAULT         /* 电机故障 */
+} DoorState;
+
+/* 2. 事件：外部世界能对门做的所有事情 */
+typedef enum {
+    EV_OPEN_CMD = 0,   /* 按下开门按钮 */
+    EV_CLOSE_CMD,      /* 按下关门按钮 */
+    EV_LIMIT_OPEN,     /* 开限位到位 */
+    EV_LIMIT_CLOSE,    /* 关限位到位 */
+    EV_MOTOR_FAULT     /* 电机过流 */
+} DoorEvent;
+
+static DoorState s_state = DOOR_CLOSED;   /* 状态机的“唯一真相” */
+
+/* 3. 动作：只做具体动作，不判断状态，方便复用和测试 */
+static void motor_open(void)  { /* 启动开门电机 */ }
+static void motor_close(void) { /* 启动关门电机 */ }
+static void motor_stop(void)  { /* 停电机 */ }
+
+/* 4. 迁移：当前状态 + 事件 → 下一状态 + 动作 */
+void Door_FsmDispatch(DoorEvent ev)
+{
+    switch (s_state) {
+    case DOOR_CLOSED:
+        if (ev == EV_OPEN_CMD) {
+            motor_open();             /* 动作先执行 */
+            s_state = DOOR_OPENING;   /* 再改状态，保证动作看到的是旧状态 */
+        } else if (ev == EV_MOTOR_FAULT) {
+            motor_stop();
+            s_state = DOOR_FAULT;
+        }
+        /* 其它事件：当前状态不接受，静默忽略或记录日志 */
+        break;
+
+    case DOOR_OPENING:
+        if (ev == EV_LIMIT_OPEN) {
+            motor_stop();
+            s_state = DOOR_OPEN;
+        } else if (ev == EV_MOTOR_FAULT) {
+            motor_stop();
+            s_state = DOOR_FAULT;
+        }
+        break;
+
+    case DOOR_OPEN:
+        if (ev == EV_CLOSE_CMD) {
+            motor_close();
+            s_state = DOOR_CLOSING;
+        } else if (ev == EV_MOTOR_FAULT) {
+            motor_stop();
+            s_state = DOOR_FAULT;
+        }
+        break;
+
+    case DOOR_CLOSING:
+        if (ev == EV_LIMIT_CLOSE) {
+            motor_stop();
+            s_state = DOOR_CLOSED;
+        } else if (ev == EV_MOTOR_FAULT) {
+            motor_stop();
+            s_state = DOOR_FAULT;
+        }
+        break;
+
+    case DOOR_FAULT:
+        /* 故障状态只接受“复位”类事件；这里用开门命令模拟复位 */
+        if (ev == EV_OPEN_CMD) {
+            motor_stop();
+            s_state = DOOR_CLOSED;
+        }
+        break;
+
+    default:
+        /* 状态变量被写坏时，回到安全状态，避免继续乱跑 */
+        motor_stop();
+        s_state = DOOR_FAULT;
+        break;
+    }
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">代码逻辑拆解</div>
+        <ol>
+          <li><strong>动作在改状态之前执行</strong>：这样动作函数里读到的 <code>s_state</code> 仍是“事件发生时的状态”，日志和调试更符合直觉。如果动作依赖新状态，则反过来写，但要在整个项目里统一。</li>
+          <li><strong>每个状态都有明确的“不接受”分支</strong>：不写 <code>else</code> 也可以，但至少要在 <code>default</code> 或状态末尾记录未知事件，避免“帧被静默吃掉”。</li>
+          <li><strong>动作函数不判断状态</strong>：<code>motor_open()</code> 只负责开电机，判断“现在该不该开”是状态机的职责。这样动作函数可以在不同状态、不同项目里复用。</li>
+          <li><strong>状态变量只有一个</strong>：不要同时维护 <code>is_opening</code>、<code>is_closed</code> 两个布尔量，否则又回到“标志位地狱”。</li>
+        </ol>
+      </div>
+
+      <h3>3.2 写法 B：表驱动（transition table）</h3>
+      <p>
+        把“当前状态 + 事件 → 下一状态 + 动作”写成一张常量表。
+        分派函数只负责查表，不包含业务分支。
+        状态和事件很多、迁移规则比较规整时，表驱动能显著减少重复代码，而且整张表放在 Flash 里，RAM 占用很小。
+      </p>
+
+      <div class="code-block">
+        <div class="code-head"><span>fsm_table.c</span><span>写法 B：迁移表完整示例</span></div>
+<pre><code>#include &lt;stdint.h&gt;
+#include &lt;stddef.h&gt;
+
+typedef enum { ST_IDLE = 0, ST_RUN, ST_ERR, ST_COUNT } State;
+typedef enum { EV_START = 0, EV_STOP, EV_FAULT, EV_COUNT } Event;
+
+static void act_start_motor(void) { /* 启动电机 */ }
+static void act_stop_motor(void)  { /* 停止电机 */ }
+static void act_clear_fault(void) { /* 清故障 */ }
+
+/* 一行 = 一条迁移规则：从 from 状态收到 event，跳到 to，并执行 action */
+typedef struct {
+    State from;
+    Event event;
+    State to;
+    void (*action)(void);   /* 可以为 NULL，表示只迁移不做事 */
+} Transition;
+
+/* const：放 Flash，不占 RAM；顺序无所谓，查表时线性扫描 */
+static const Transition s_transitions[] = {
+    { ST_IDLE, EV_START, ST_RUN,  act_start_motor },
+    { ST_IDLE, EV_FAULT, ST_ERR,  act_stop_motor  },
+    { ST_RUN,  EV_STOP,  ST_IDLE, act_stop_motor  },
+    { ST_RUN,  EV_FAULT, ST_ERR,  act_stop_motor  },
+    { ST_ERR,  EV_START, ST_IDLE, act_clear_fault },
+};
+
+#define TRANS_COUNT (sizeof(s_transitions) / sizeof(s_transitions[0]))
+
+static State s_state = ST_IDLE;
+
+/* 返回 1=找到并执行了迁移；0=当前状态不接受该事件 */
+int Fsm_Dispatch(Event ev)
+{
+    for (size_t i = 0; i &lt; TRANS_COUNT; i++) {
+        const Transition *t = &amp;s_transitions[i];
+
+        if ((t-&gt;from == s_state) &amp;&amp; (t-&gt;event == ev)) {
+            if (t-&gt;action != NULL) {
+                t-&gt;action();       /* 先执行动作 */
+            }
+            s_state = t-&gt;to;       /* 再切换状态 */
+            return 1;
+        }
+    }
+    return 0;                      /* 未定义迁移：由上层决定记日志/进安全态 */
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">代码逻辑拆解</div>
+        <ol>
+          <li><strong>表是只读常量</strong>：<code>static const</code> 让编译器把整张表放进 <code>.rodata</code>（Flash），不占宝贵的 SRAM。</li>
+          <li><strong>查表是线性扫描</strong>：规则少时完全够用；规则多时可以把 <code>[from][event]</code> 做成二维数组，用 O(1) 下标访问，但稀疏表会浪费空间。</li>
+          <li><strong>未命中必须返回失败</strong>：不要让函数静默返回 <code>void</code>，否则调用方无法知道“这个事件被丢弃了”。</li>
+          <li><strong>动作指针可以为 NULL</strong>：纯状态迁移（例如“清标志”）不必强行写一个空函数。</li>
+        </ol>
+      </div>
+
+      <div class="callout">
+        <span class="label">二维矩阵版本</span>
+        <p>
+          如果状态和事件都很少且迁移密集，可以写成
+          <code>const Transition s_table[ST_COUNT][EV_COUNT]</code>，
+          用 <code>s_table[s_state][ev]</code> 直接定位。
+          注意：C 的指定初始化器不能给“未写出的元素”自动填一个非法哨兵，
+          所以要么显式写满每个格子，要么额外维护一个 <code>valid</code> 字段。
+        </p>
+      </div>
+
+      <h3>3.3 写法 C：函数指针（面向对象风格）</h3>
+      <p>
+        每个状态实现成一个函数，状态机结构体里保存“当前状态函数指针”。
+        分派时直接调用该函数。这种写法天然支持<strong>多个独立实例</strong>，
+        例如 4 路传感器各自跑一套相同的状态机，而 switch 写法通常只能靠全局变量跑一套。
+      </p>
+
+      <div class="code-head" style="border-radius:8px 8px 0 0;margin-top:1.4rem">
+        <span>fsm_fnptr.c</span><span>写法 C：函数指针完整示例</span>
+      </div>
+      <div class="code-block" style="margin-top:0">
+<pre><code>#include &lt;stdint.h&gt;
+
+typedef struct Fsm Fsm;
+typedef enum { EV_BUTTON, EV_ADC_DONE, EV_TIMEOUT, EV_RESET } FsmEvent;
+
+/* 每个状态函数的签名都一样：知道自己是谁，收到什么事件 */
+typedef void (*StateFn)(Fsm *self, FsmEvent ev);
+
+struct Fsm {
+    StateFn state;        /* 当前状态函数 */
+    uint32_t tick;        /* 本实例的计时 */
+    uint8_t  retry;       /* 本实例的重试次数 */
+    uint16_t value;       /* 本实例的业务数据 */
+};
+
+static void state_idle(Fsm *self, FsmEvent ev);
+static void state_sampling(Fsm *self, FsmEvent ev);
+static void state_display(Fsm *self, FsmEvent ev);
+static void state_error(Fsm *self, FsmEvent ev);
+
+static void state_idle(Fsm *self, FsmEvent ev)
+{
+    if (ev == EV_BUTTON) {
+        self-&gt;retry = 0;
+        self-&gt;tick = 0;
+        self-&gt;state = state_sampling;   /* 迁移：只改函数指针 */
+    }
+}
+
+static void state_sampling(Fsm *self, FsmEvent ev)
+{
+    if (ev == EV_ADC_DONE) {
+        self-&gt;state = state_display;
+    } else if (ev == EV_TIMEOUT) {
+        if (++self-&gt;retry &gt;= 3u) {
+            self-&gt;state = state_error;
+        } else {
+            /* 留在当前状态，重新启动一次采样 */
+        }
+    }
+}
+
+static void state_display(Fsm *self, FsmEvent ev)
+{
+    (void)ev;
+    /* 显示动作执行完后自动回到空闲 */
+    self-&gt;state = state_idle;
+}
+
+static void state_error(Fsm *self, FsmEvent ev)
+{
+    if (ev == EV_RESET) {
+        self-&gt;state = state_idle;
+    }
+}
+
+/* 对外只暴露这两个函数 */
+void Fsm_Init(Fsm *self)
+{
+    self-&gt;state = state_idle;
+    self-&gt;tick = 0;
+    self-&gt;retry = 0;
+    self-&gt;value = 0;
+}
+
+void Fsm_Dispatch(Fsm *self, FsmEvent ev)
+{
+    self-&gt;state(self, ev);   /* 间接调用：当前状态函数处理事件 */
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">代码逻辑拆解</div>
+        <ol>
+          <li><strong>状态 = 函数</strong>：迁移就是给 <code>self-&gt;state</code> 赋另一个函数地址，不需要 <code>switch</code> 和状态枚举。</li>
+          <li><strong>实例数据封装在结构体里</strong>：<code>tick</code>、<code>retry</code>、<code>value</code> 都是“这个实例自己的”，因此可以同时跑 N 套。</li>
+          <li><strong>间接调用有开销</strong>：每次分派多一次函数指针跳转，但对毫秒级状态机完全可以接受；高频硬实时路径要评估。</li>
+          <li><strong>状态函数必须“快进快出”</strong>：不能在里面 <code>HAL_Delay</code> 或死等，否则整个任务被卡住，状态机失去意义。</li>
+        </ol>
+      </div>
+
+      <h3>3.4 三种写法怎么选</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>维度</th><th>switch-case</th><th>表驱动</th><th>函数指针</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>代码直观度</td><td>最高，和状态图一一对应</td><td>中等，需要对照表</td><td>中等，状态分散在函数里</td></tr>
+            <tr><td>状态/事件很多时</td><td>函数膨胀，容易漏分支</td><td>最省重复代码</td><td>每个状态一个函数，较清晰</td></tr>
+            <tr><td>多实例</td><td>较难，通常要全局变量</td><td>可以，把状态作为参数</td><td>天然支持</td></tr>
+            <tr><td>RAM 占用</td><td>最小（一个枚举）</td><td>小（表在 Flash）</td><td>略大（函数指针 + 上下文）</td></tr>
+            <tr><td>ROM 占用</td><td>中等</td><td>表本身占 ROM，但逻辑代码少</td><td>各状态函数独立，中等</td></tr>
+            <tr><td>执行效率</td><td>编译期跳转表，快</td><td>线性查表 O(n)，规则多时变慢</td><td>一次间接调用，稳定</td></tr>
+            <tr><td>典型场景</td><td>Bootloader、协议会话、按键</td><td>交通灯、家电模式机、规则密集的控制器</td><td>多通道采样、每个对象一套 FSM</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout">
+        <span class="label">本项目的选择</span>
+        <p>
+          Bootloader 只有 3 个顶层状态、事件差异很大，所以用 <strong>switch-case</strong> 最清楚；
+          UART 解析器有 8 个状态、每个状态只处理 1~2 种字节，也用 switch-case；
+          C8T6 转发有 7 个状态且要和两个方向的事件交互，仍是 switch-case，但把超时统一放在任务里轮询。
+          没有为了“看起来高级”而上表驱动或函数指针——<strong>能让下一个读代码的人更快理解，才是好写法</strong>。
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec04">
+      <div class="section-head">
+        <span class="section-num">04</span>
+        <h2>实战一：Bootloader 顶层升级状态机</h2>
+      </div>
+
+      <p>
+        对应代码：
+        <a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/bootloader/Src/boot_core.c">boot_core.c</a>。
+        这个文件是 Bootloader 的“大脑”，它只处理 <code>BootFrame</code> 的含义，
+        不知道数据是从 UART 还是 CAN 来的——传输层差异被 <code>g_bootPort</code> 抽象掉了。
+      </p>
+
+      <h3>4.1 三个状态与完整状态图</h3>
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/boot_core.c#L42-L47</span><span>状态枚举</span></div>
+<pre><code>typedef enum
+{
+    BOOT_ST_WAIT = 0,  /* 等 START，或等 3 s 超时跳 App */
+    BOOT_ST_RECV,      /* 正在接收 DATA */
+    BOOT_ST_DONE       /* 升级完成，准备跳 App */
+} BootState;</code></pre>
+      </div>
+
+      <figure class="diagram">
+        <svg viewBox="0 0 920 430" role="img" aria-label="Bootloader 顶层状态机状态图">
+          <defs>
+            <marker id="bArr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#0f766e"/>
+            </marker>
+            <marker id="bArrO" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#b45309"/>
+            </marker>
+          </defs>
+
+          <circle cx="38" cy="102" r="9" fill="#0f766e"/>
+          <line x1="47" y1="102" x2="92" y2="102" class="svg-edge" marker-end="url(#bArr)"/>
+
+          <rect x="96" y="62" width="190" height="80" rx="12" class="svg-state"/>
+          <text x="191" y="95" text-anchor="middle" class="svg-st">BOOT_ST_WAIT</text>
+          <text x="191" y="116" text-anchor="middle" class="svg-ss">等 START / 3 s 超时</text>
+
+          <rect x="390" y="62" width="190" height="80" rx="12" class="svg-state2"/>
+          <text x="485" y="95" text-anchor="middle" class="svg-st">BOOT_ST_RECV</text>
+          <text x="485" y="116" text-anchor="middle" class="svg-ss">收 DATA / 写页缓冲</text>
+
+          <rect x="684" y="62" width="190" height="80" rx="12" class="svg-state3"/>
+          <text x="779" y="95" text-anchor="middle" class="svg-st">BOOT_ST_DONE</text>
+          <text x="779" y="116" text-anchor="middle" class="svg-ss">Meta=VALID / 跳 App</text>
+
+          <path d="M286,102 L386,102" class="svg-edge" marker-end="url(#bArr)"/>
+          <text x="336" y="84" text-anchor="middle" class="svg-label">START(len 合法)</text>
+          <text x="336" y="132" text-anchor="middle" class="svg-label2">ResetRx / ACK(OK,0)</text>
+
+          <path d="M580,102 L680,102" class="svg-edge" marker-end="url(#bArr)"/>
+          <text x="630" y="84" text-anchor="middle" class="svg-label">END + CRC32 OK</text>
+          <text x="630" y="132" text-anchor="middle" class="svg-label2">+ 向量合法 / 写 VALID</text>
+
+          <path d="M485,58 C485,18 550,18 550,58" class="svg-edge" marker-end="url(#bArr)"/>
+          <text x="517" y="12" text-anchor="middle" class="svg-label">DATA(seq==期望) / 更新 CRC、填页</text>
+
+          <path d="M390,138 C320,200 260,200 286,142" class="svg-edge2" marker-end="url(#bArrO)"/>
+          <text x="336" y="205" text-anchor="middle" class="svg-label">ABORT / 断流 5 s / Flash 错误</text>
+
+          <path d="M191,146 L191,250" class="svg-edge" marker-end="url(#bArr)"/>
+          <text x="207" y="205" class="svg-label">3 s 无 START</text>
+          <text x="207" y="222" class="svg-label2">且 s_can_jump != 0</text>
+
+          <rect x="96" y="252" width="190" height="72" rx="12" class="svg-state"/>
+          <text x="191" y="282" text-anchor="middle" class="svg-st">BootJump_ToApp()</text>
+          <text x="191" y="302" text-anchor="middle" class="svg-ss">跳转前关中断/设 VTOR/MSP</text>
+
+          <path d="M779,146 L779,252 L290,252" class="svg-edge" marker-end="url(#bArr)"/>
+          <text x="535" y="238" text-anchor="middle" class="svg-label">END 校验通过后 HAL_Delay(200) 再跳</text>
+
+          <text x="30" y="390" class="svg-note">关键：WAIT 不擦 Flash；只有第一帧要写 Flash 的 DATA 到来时，才把 Meta 标成 UPDATING。</text>
+          <text x="30" y="410" class="svg-note">DONE 不是“停在这里”，而是“校验完成、准备交接”。</text>
+        </svg>
+        <figcaption>图 4-1　Bootloader 顶层状态机：三个状态、六条主要迁移</figcaption>
+      </figure>
+
+      <h3>4.2 事件分发：一个 switch 把帧变成语义</h3>
+      <p>
+        状态机对外只有一个入口 <code>BootCore_HandleFrame()</code>。
+        它根据帧里的命令字选择处理函数，但<strong>真正的状态判断在每个处理函数内部</strong>，
+        例如 <code>HandleData</code> 会先检查 <code>s_state != BOOT_ST_RECV</code>。
+      </p>
+
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/boot_core.c#L466-L494</span><span>命令分发</span></div>
+<pre><code>static void BootCore_HandleFrame(const BootFrame *frame)
+{
+    switch (frame-&gt;cmd)
+    {
+    case BOOT_CMD_START:
+        BootCore_HandleStart(frame);
+        break;
+
+    case BOOT_CMD_DATA:
+        BootCore_HandleData(frame);
+        break;
+
+    case BOOT_CMD_END:
+        BootCore_HandleEnd(frame);
+        break;
+
+    case BOOT_CMD_ABORT:
+        BootCore_HandleAbort();
+        break;
+
+    case BOOT_CMD_PING:
+        BootCore_SendAck(BOOT_OK, s_next_seq);
+        break;
+
+    default:
+        /* 未知命令不静默丢弃：回错误码，让上位机知道协议对不上 */
+        BootCore_SendAck(BOOT_ERR_STATE, s_next_seq);
+        break;
+    }
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">为什么这样分层</div>
+        <ol>
+          <li><strong>命令分发不判断状态</strong>：<code>HandleFrame</code> 只负责“这是什么命令”，状态校验由各处理函数自己做，避免一个大 switch 里塞满 <code>if (state == ...)</code>。</li>
+          <li><strong>未知命令回 NACK</strong>：如果静默丢弃，上位机会一直等 ACK，最后只能超时；回 <code>BOOT_ERR_STATE</code> 能让问题立刻定位到“协议版本不匹配”。</li>
+          <li><strong>PING 在任何状态都可用</strong>：它不改变升级进度，只查询 <code>next_seq</code>，是丢帧后的“对表”机制。</li>
+        </ol>
+      </div>
+
+      <h3>4.3 状态迁移表：把代码翻译成设计</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>当前状态</th><th>事件</th><th>守卫条件</th><th>动作</th><th>下一状态</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>WAIT</code></td><td><code>START</code></td>
+              <td><code>len == 4</code> 且 <code>0 &lt; app_len &lt;= 238 KB</code></td>
+              <td>ResetRx、记录长度、ACK(OK,0)</td><td><code>RECV</code></td>
+            </tr>
+            <tr>
+              <td><code>WAIT</code></td><td><code>DATA / END / ABORT</code></td>
+              <td>未开始升级</td>
+              <td>ACK(<code>ERR_STATE</code>)</td><td><code>WAIT</code></td>
+            </tr>
+            <tr>
+              <td><code>WAIT</code></td><td>3 s 超时</td>
+              <td><code>s_can_jump != 0</code></td>
+              <td>打印日志、跳 App</td><td>跳转（不再返回）</td>
+            </tr>
+            <tr>
+              <td><code>RECV</code></td><td><code>DATA</code>，<code>seq == next</code></td>
+              <td>长度不超 <code>expected_len</code></td>
+              <td>累计 CRC、填页、满页擦写、必要时 ACK</td><td><code>RECV</code></td>
+            </tr>
+            <tr>
+              <td><code>RECV</code></td><td><code>DATA</code>，<code>seq &lt; next</code></td>
+              <td>旧帧重传</td>
+              <td>只回 ACK(OK,next)，不重复写 Flash</td><td><code>RECV</code></td>
+            </tr>
+            <tr>
+              <td><code>RECV</code></td><td><code>DATA</code>，<code>seq &gt; next</code></td>
+              <td>中间丢帧</td>
+              <td>回 ACK(<code>ERR_SEQ</code>,next)</td><td><code>RECV</code></td>
+            </tr>
+            <tr>
+              <td><code>RECV</code></td><td><code>END</code></td>
+              <td>长度相等、CRC32 相等、App 向量合法</td>
+              <td>写 Meta VALID、ACK(OK)、延时 200 ms</td><td><code>DONE</code> → 跳 App</td>
+            </tr>
+            <tr>
+              <td><code>RECV</code></td><td><code>END</code></td>
+              <td>长度/CRC/向量任一失败</td>
+              <td>Meta 保持 UPDATING、ACK(错误码)</td><td><code>WAIT</code></td>
+            </tr>
+            <tr>
+              <td><code>RECV</code></td><td><code>ABORT</code></td>
+              <td>任意</td>
+              <td>必要时作废 Meta、ResetRx、ACK(OK,0)</td><td><code>WAIT</code></td>
+            </tr>
+            <tr>
+              <td><code>RECV</code></td><td>5 s 无新帧</td>
+              <td>任意</td>
+              <td>必要时作废 Meta、ResetRx</td><td><code>WAIT</code></td>
+            </tr>
+            <tr>
+              <td><code>DONE</code></td><td>—</td>
+              <td>正常路径不会停留</td>
+              <td>已执行跳转交接</td><td>App</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note">注：<code>s_can_jump</code> 由 Meta 状态、App 向量、BKP 升级请求三者共同决定。</p>
+
+      <h3>4.4 超时：状态机的“内部事件”</h3>
+      <p>
+        状态机不只处理外部帧，还要处理时间。Bootloader 没有 RTOS，
+        所以超时不是定时器回调，而是主循环每轮用 <code>HAL_GetTick()</code> 比较时间戳。
+        这是裸机环境最常用、也最容易测试的做法。
+      </p>
+
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/boot_core.c#L687-L744</span><span>主循环任务：非阻塞取帧 + 超时</span></div>
+<pre><code>void BootCore_Task(void)
+{
+    BootFrame frame;
+    /* 非阻塞取帧：没有数据就返回 0，绝不能在这里死等 */
+    int got = g_bootPort.Poll(&amp;frame);
+
+    if (got &gt; 0)
+    {
+        s_last_rx_ms = HAL_GetTick();
+        BootCore_HandleFrame(&amp;frame);
+    }
+
+    if (s_state == BOOT_ST_WAIT)
+    {
+        /* 上电后给上位机 3 秒窗口；没有 START 且允许跳，就进 App */
+        if ((s_can_jump != 0u) &amp;&amp;
+            ((HAL_GetTick() - s_boot_ms) &gt;= BOOT_WAIT_START_MS))
+        {
+            BootLog_Str("timeout, jump to app");
+            BootLog_Line();
+            BootJump_ToApp();
+        }
+
+        /* 100 ms 闪灯，提示还在等待升级命令 */
+        if (((HAL_GetTick() / 100u) &amp; 1u) != 0u)
+        {
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_SET);
+        }
+        else
+        {
+            HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_RESET);
+        }
+    }
+    else if (s_state == BOOT_ST_RECV)
+    {
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_SET);
+
+        /* 接收中 5 秒没有新帧：认为上位机断了/卡死。
+         * 只有真的写过 App 才需要保持 Meta=UPDATING；
+         * 如果只是发了 START 还没写数据，旧 App 仍然完整。 */
+        if ((HAL_GetTick() - s_last_rx_ms) &gt; BOOT_RX_TIMEOUT_MS)
+        {
+            BootLog_Str("rx timeout, abort");
+            BootLog_Line();
+            if (s_meta_dirty != 0u)
+            {
+                (void)BootFlash_InvalidateMeta();
+            }
+            BootCore_ResetRx();
+            s_state = BOOT_ST_WAIT;
+            s_boot_ms = HAL_GetTick();
+        }
+    }
+    else
+    {
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_SET);
+    }
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">逻辑拆解</div>
+        <ol>
+          <li><strong>先处理事件，再处理超时</strong>：同一轮里如果既有帧又刚好超时，优先让帧把状态推进，避免“帧到了但被超时先踢回 WAIT”。</li>
+          <li><strong>时间比较用减法</strong>：<code>HAL_GetTick() - s_last_rx_ms</code> 而不是 <code>s_last_rx_ms + timeout &lt; now</code>，前者能安全处理 32 位 tick 回绕。</li>
+          <li><strong>超时是状态迁移，不是错误码</strong>：它和收到 <code>ABORT</code> 一样，最终都回到 <code>WAIT</code>，所以复用同一套清理逻辑。</li>
+          <li><strong>LED 闪烁也是状态输出</strong>：WAIT 闪、RECV 常亮、DONE 常亮，调试时不用接串口也能判断状态。</li>
+        </ol>
+      </div>
+
+      <h3>4.5 三个关键设计，面试最容易被问</h3>
+
+      <h4>设计 1：START 只记长度，不立刻擦 Flash</h4>
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/boot_core.c#L176-L212</span><span>HandleStart</span></div>
+<pre><code>static void BootCore_HandleStart(const BootFrame *frame)
+{
+    uint32_t app_len;
+
+    if (frame-&gt;len != 4u)
+    {
+        BootCore_SendAck(BOOT_ERR_LEN, s_next_seq);
+        return;
+    }
+    if (s_state == BOOT_ST_RECV)
+    {
+        BootCore_SendAck(BOOT_ERR_STATE, s_next_seq);
+        return;
+    }
+
+    /* 长度必须落在 App 区：0 或超过 238 KB 都直接拒绝，
+     * 防止上位机发错文件把擦写范围带出 App 区。 */
+    app_len = BootCore_ReadLe32(&amp;frame-&gt;payload[0]);
+    if ((app_len == 0u) || (app_len &gt; BOOT_APP_MAX_SIZE))
+    {
+        BootCore_SendAck(BOOT_ERR_LEN, s_next_seq);
+        return;
+    }
+
+    BootCore_ResetRx();
+    s_expected_len = app_len;
+    s_state = BOOT_ST_RECV;
+    s_last_rx_ms = HAL_GetTick();
+
+    BootCore_SendAck(BOOT_OK, 0u);
+}</code></pre>
+      </div>
+      <p>
+        为什么不在 START 就擦除 App 区？因为 START 可能是误发，或者上位机发完 START 就掉电。
+        此时旧 App 仍然完整，Meta 也还指向旧 App，下次上电可以继续跳旧 App。
+        <strong>只有第一帧真正要写 Flash 的 DATA 到来时，才把 Meta 标成 UPDATING</strong>：
+      </p>
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/boot_core.c#L267-L280</span><span>第一次写 Flash 前才作废 Meta</span></div>
+<pre><code>/* 第一帧真正要写 Flash 前才作废 Meta：
+ * START 后直接掉电/ABORT，旧 App 仍然完整，可以继续跳；一旦开始写 App，
+ * Meta 立即变 UPDATING，掉电后绝不会跳半截程序。 */
+if (s_meta_dirty == 0u)
+{
+    if (BootFlash_InvalidateMeta() != 0)
+    {
+        s_state = BOOT_ST_WAIT;
+        BootCore_SendAck(BOOT_ERR_FLASH, s_next_seq);
+        return;
+    }
+    s_meta_dirty = 1u;
+    s_can_jump = 0u;
+}</code></pre>
+      </div>
+
+      <h4>设计 2：序号三种情况，决定“重传”还是“丢帧”</h4>
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/boot_core.c#L249-L265</span><span>HandleData 的序号判断</span></div>
+<pre><code>/* 重传的旧帧：只回当前期望序号，不重复写 Flash */
+if (seq &lt; s_next_seq)
+{
+    BootCore_SendAck(BOOT_OK, s_next_seq);
+    return;
+}
+if (seq != s_next_seq)
+{
+    BootCore_SendAck(BOOT_ERR_SEQ, s_next_seq);
+    return;
+}
+/* 不允许写超过 START 里声明的长度，否则可能覆盖 App 尾部/Meta */
+if ((s_received + data_len) &gt; s_expected_len)
+{
+    BootCore_SendAck(BOOT_ERR_LEN, s_next_seq);
+    return;
+}</code></pre>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>序号关系</th><th>含义</th><th>处理</th><th>下一状态</th></tr></thead>
+          <tbody>
+            <tr><td><code>seq &lt; next</code></td><td>上位机没收到 ACK，重发了旧帧</td><td>只回 ACK(OK,next)，不重复写 Flash</td><td><code>RECV</code></td></tr>
+            <tr><td><code>seq == next</code></td><td>正常的新帧</td><td>累计 CRC、填页、必要时擦写</td><td><code>RECV</code></td></tr>
+            <tr><td><code>seq &gt; next</code></td><td>中间丢帧</td><td>回 ACK(<code>ERR_SEQ</code>,next)，让上位机回退</td><td><code>RECV</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        注意：<strong>状态机只在“序号连续”时推进</strong>。
+        这保证 <code>s_received</code>、CRC、页缓冲三者永远对齐；
+        如果允许跳序号写入，CRC 就会漏掉丢掉的字节，最后整包校验必然失败。
+      </p>
+
+      <h4>设计 3：END 是最后一道闸门</h4>
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/boot_core.c#L349-L438</span><span>HandleEnd 的核心校验顺序</span></div>
+<pre><code>if (frame-&gt;len != 4u)                    { ACK(BOOT_ERR_LEN); return; }
+if (s_received != s_expected_len)       { ACK(BOOT_ERR_LEN); return; }
+
+s_want_crc = BootCore_ReadLe32(&amp;frame-&gt;payload[0]);
+
+if (BootCore_FlushPartialPage() != 0)   { Meta=UPDATING; state=WAIT; ACK(FLASH); return; }
+
+crc = BootCrc32Finish(s_crc);
+if (crc != s_want_crc)                  { Meta=UPDATING; state=WAIT; ACK(VERIFY); return; }
+
+if (BootJump_IsAppValid() == 0)         { Meta=UPDATING; state=WAIT; ACK(VERIFY); return; }
+
+/* 只有长度、CRC、App 向量全部通过，才把 Meta 写成 VALID */
+meta.state   = BOOT_META_STATE_VALID;
+meta.app_len = s_received;
+meta.app_crc = crc;
+if (BootFlash_WriteMeta(&amp;meta) != 0)    { Meta=UPDATING; state=WAIT; ACK(FLASH); return; }
+
+s_state = BOOT_ST_DONE;
+ACK(BOOT_OK);
+HAL_Delay(200u);
+BootJump_ToApp();</code></pre>
+      </div>
+      <p>
+        这个顺序不能换：<strong>长度 → 补最后一页 → 整包 CRC → App 向量 → 写 VALID → ACK → 跳转</strong>。
+        任何一步失败都不写 VALID，下一次上电 Bootloader 会停在升级模式，不会跳半截程序。
+        这是“状态机 + 持久化元数据”共同实现的掉电安全。
+      </p>
+
+      <div class="callout warn">
+        <span class="label">注意</span>
+        <p>
+          <code>BOOT_ST_DONE</code> 在代码里存在的时间非常短：写完 Meta、回 ACK、延时 200 ms 后就跳转。
+          它存在的意义不是“停住”，而是让状态图完整表达“校验通过、准备交接”这个阶段，
+          方便日志和调试时区分“还在收”与“已经收完”。
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec05">
+      <div class="section-head">
+        <span class="section-num">05</span>
+        <h2>实战二：UART 逐字节解析状态机</h2>
+      </div>
+
+      <p>
+        对应代码：
+        <a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/bootloader/Src/port_uart.c">port_uart.c</a>。
+        串口中断每次只收 1 字节，主循环从 4 KB 环形缓冲里取字节，
+        再用一个 8 状态解析器把字节流拼成 <code>BootFrame</code>。
+      </p>
+
+      <h3>5.1 帧格式与状态链</h3>
+      <div class="formula">
+        <span class="hl">AA 55</span> | <span class="warn">CMD</span> | LEN_L LEN_H | PAYLOAD ... | CRC16_L CRC16_H<br>
+        <span class="dim">CRC16 覆盖 CMD + LEN + PAYLOAD，不覆盖 AA55</span>
+      </div>
+
+      <figure class="diagram">
+        <svg viewBox="0 0 940 300" role="img" aria-label="UART 字节解析状态链">
+          <defs>
+            <marker id="uArr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#0f766e"/>
+            </marker>
+            <marker id="uArrO" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#b45309"/>
+            </marker>
+          </defs>
+
+          <rect x="12" y="92" width="100" height="66" rx="10" class="svg-state"/>
+          <text x="62" y="118" text-anchor="middle" class="svg-st">SOF0</text>
+          <text x="62" y="138" text-anchor="middle" class="svg-ss">等 0xAA</text>
+
+          <rect x="136" y="92" width="100" height="66" rx="10" class="svg-state"/>
+          <text x="186" y="118" text-anchor="middle" class="svg-st">SOF1</text>
+          <text x="186" y="138" text-anchor="middle" class="svg-ss">等 0x55</text>
+
+          <rect x="260" y="92" width="100" height="66" rx="10" class="svg-state"/>
+          <text x="310" y="118" text-anchor="middle" class="svg-st">CMD</text>
+          <text x="310" y="138" text-anchor="middle" class="svg-ss">命令字</text>
+
+          <rect x="384" y="92" width="100" height="66" rx="10" class="svg-state"/>
+          <text x="434" y="118" text-anchor="middle" class="svg-st">LEN0</text>
+          <text x="434" y="138" text-anchor="middle" class="svg-ss">长度低字节</text>
+
+          <rect x="508" y="92" width="100" height="66" rx="10" class="svg-state"/>
+          <text x="558" y="118" text-anchor="middle" class="svg-st">LEN1</text>
+          <text x="558" y="138" text-anchor="middle" class="svg-ss">长度高字节</text>
+
+          <rect x="632" y="92" width="100" height="66" rx="10" class="svg-state2"/>
+          <text x="682" y="118" text-anchor="middle" class="svg-st">PAYLOAD</text>
+          <text x="682" y="138" text-anchor="middle" class="svg-ss">收 len 个字节</text>
+
+          <rect x="756" y="92" width="76" height="66" rx="10" class="svg-state2"/>
+          <text x="794" y="118" text-anchor="middle" class="svg-st">CRC0</text>
+          <text x="794" y="138" text-anchor="middle" class="svg-ss">CRC 低</text>
+
+          <rect x="856" y="92" width="76" height="66" rx="10" class="svg-state3"/>
+          <text x="894" y="118" text-anchor="middle" class="svg-st">CRC1</text>
+          <text x="894" y="138" text-anchor="middle" class="svg-ss">校验并交付</text>
+
+          <path d="M112,125 L132,125" class="svg-edge" marker-end="url(#uArr)"/>
+          <path d="M236,125 L256,125" class="svg-edge" marker-end="url(#uArr)"/>
+          <path d="M360,125 L380,125" class="svg-edge" marker-end="url(#uArr)"/>
+          <path d="M484,125 L504,125" class="svg-edge" marker-end="url(#uArr)"/>
+          <path d="M608,125 L628,125" class="svg-edge" marker-end="url(#uArr)"/>
+          <path d="M732,125 L752,125" class="svg-edge" marker-end="url(#uArr)"/>
+          <path d="M832,125 L852,125" class="svg-edge" marker-end="url(#uArr)"/>
+
+          <path d="M894,158 L894,218 L62,218 L62,162" class="svg-edge2" marker-end="url(#uArrO)"/>
+          <text x="478" y="240" text-anchor="middle" class="svg-label">CRC 错 / 长度非法 / 未知状态 → UartParseReset()，重新找 AA</text>
+
+          <path d="M558,88 C558,42 682,42 682,88" class="svg-edge" marker-end="url(#uArr)"/>
+          <text x="620" y="34" text-anchor="middle" class="svg-label">len == 0 时跳过 PAYLOAD，直接到 CRC0</text>
+
+          <text x="16" y="278" class="svg-note">每个字节只走一步；没有动态内存，没有“先收完整包再解析”的缓冲区。</text>
+        </svg>
+        <figcaption>图 5-1　8 状态逐字节解析链：坏字节只会让状态机回到 SOF0，不会越界</figcaption>
+      </figure>
+
+      <h3>5.2 状态枚举与解析器</h3>
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/port_uart.c#L49-L60</span><span>解析状态枚举</span></div>
+<pre><code>typedef enum
+{
+    UART_PARSE_SOF0 = 0,   /* 等 0xAA */
+    UART_PARSE_SOF1,       /* 等 0x55 */
+    UART_PARSE_CMD,        /* 命令字 */
+    UART_PARSE_LEN0,       /* 长度低字节 */
+    UART_PARSE_LEN1,       /* 长度高字节 */
+    UART_PARSE_PAYLOAD,    /* 数据区 */
+    UART_PARSE_CRC0,       /* CRC 低字节 */
+    UART_PARSE_CRC1        /* CRC 高字节，校验并交付 */
+} UartParseState;
+
+static UartParseState s_parse_state;</code></pre>
+      </div>
+
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/port_uart.c#L183-L282</span><span>核心 switch（节选）</span></div>
+<pre><code>static int BootPortUart_Poll(BootFrame *frame)
+{
+    uint8_t byte;
+
+    /* 只要环形缓冲里有字节，就喂给状态机；一次可能解析出多帧 */
+    while (UartRingPop(&amp;byte) != 0)
+    {
+        switch (s_parse_state)
+        {
+        case UART_PARSE_SOF0:
+            if (byte == BOOT_SOF0)                    /* 0xAA */
+            {
+                s_parse_state = UART_PARSE_SOF1;
+            }
+            /* 不是 0xAA 就继续等，日志 ASCII 会在这里被跳过 */
+            break;
+
+        case UART_PARSE_SOF1:
+            if (byte == BOOT_SOF1)                    /* 0x55 */
+            {
+                s_parse_state = UART_PARSE_CMD;
+            }
+            else if (byte != BOOT_SOF0)
+            {
+                /* 允许 AA AA 55 这种重叠帧头 */
+                s_parse_state = UART_PARSE_SOF0;
+            }
+            break;
+
+        case UART_PARSE_CMD:
+            s_frame.cmd = byte;
+            s_body[0] = byte;        /* 为 CRC16 准备：CMD 是第 0 字节 */
+            s_body_pos = 1u;
+            s_parse_state = UART_PARSE_LEN0;
+            break;
+
+        case UART_PARSE_LEN0:
+            s_frame.len = byte;
+            s_body[1] = byte;
+            s_body_pos = 2u;
+            s_parse_state = UART_PARSE_LEN1;
+            break;
+
+        case UART_PARSE_LEN1:
+            s_frame.len |= (uint16_t)((uint16_t)byte &lt;&lt; 8);
+            s_body[2] = byte;
+            s_body_pos = 3u;
+            if (s_frame.len &gt; BOOT_MAX_PAYLOAD)
+            {
+                /* 长度非法，立即丢弃，防止 s_frame.payload 越界 */
+                UartParseReset();
+            }
+            else if (s_frame.len == 0u)
+            {
+                s_parse_state = UART_PARSE_CRC0;      /* 无 payload */
+            }
+            else
+            {
+                s_parse_state = UART_PARSE_PAYLOAD;
+            }
+            break;
+
+        case UART_PARSE_PAYLOAD:
+            /* s_body_pos 从 3 开始，payload 下标 = s_body_pos - 3 */
+            s_frame.payload[s_body_pos - 3u] = byte;
+            s_body[s_body_pos] = byte;
+            s_body_pos++;
+            if ((uint16_t)(s_body_pos - 3u) &gt;= s_frame.len)
+            {
+                s_parse_state = UART_PARSE_CRC0;
+            }
+            break;
+
+        case UART_PARSE_CRC0:
+            s_crc_lo = byte;
+            s_parse_state = UART_PARSE_CRC1;
+            break;
+
+        case UART_PARSE_CRC1:
+        {
+            uint16_t crc_rx = (uint16_t)((uint16_t)s_crc_lo | ((uint16_t)byte &lt;&lt; 8));
+            uint16_t crc_calc = BootCrc16(s_body, (uint32_t)s_frame.len + 3u);
+
+            UartParseReset();                         /* 无论对错，先回 SOF0 */
+            if (crc_rx == crc_calc)
+            {
+                *frame = s_frame;                     /* 交付一整帧 */
+                return 1;
+            }
+            /* CRC 不对：丢帧，重新找 0xAA；上位机会重传 */
+            break;
+        }
+
+        default:
+            UartParseReset();
+            break;
+        }
+    }
+
+    return 0;
+}</code></pre>
+      </div>
+
+      <h3>5.3 用一个真实字节序列走一遍</h3>
+      <p>
+        假设收到一帧 DATA：<code>CMD=0x02</code>，<code>LEN=4</code>，
+        payload = <code>seq(0x0001) + 0xAA 0xBB</code>。字节流为：
+        <code>AA 55 02 04 00 01 00 AA BB CRC_L CRC_H</code>。
+        状态变化如下：
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>序号</th><th>收到字节</th><th>含义</th><th>处理</th><th>处理后的状态</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td><code>AA</code></td><td>帧头 0</td><td>匹配 <code>BOOT_SOF0</code></td><td><code>SOF1</code></td></tr>
+            <tr><td>2</td><td><code>55</code></td><td>帧头 1</td><td>匹配 <code>BOOT_SOF1</code></td><td><code>CMD</code></td></tr>
+            <tr><td>3</td><td><code>02</code></td><td>DATA 命令</td><td>记录 <code>cmd</code>，<code>s_body[0]</code></td><td><code>LEN0</code></td></tr>
+            <tr><td>4</td><td><code>04</code></td><td>长度低字节</td><td><code>len = 4</code>，<code>s_body[1]</code></td><td><code>LEN1</code></td></tr>
+            <tr><td>5</td><td><code>00</code></td><td>长度高字节</td><td><code>len = 0x0004</code>，<code>s_body[2]</code></td><td><code>PAYLOAD</code></td></tr>
+            <tr><td>6</td><td><code>01</code></td><td>payload[0]</td><td>seq 低字节</td><td><code>PAYLOAD</code></td></tr>
+            <tr><td>7</td><td><code>00</code></td><td>payload[1]</td><td>seq 高字节</td><td><code>PAYLOAD</code></td></tr>
+            <tr><td>8</td><td><code>AA</code></td><td>payload[2]</td><td>数据</td><td><code>PAYLOAD</code></td></tr>
+            <tr><td>9</td><td><code>BB</code></td><td>payload[3]</td><td>已收满 4 字节</td><td><code>CRC0</code></td></tr>
+            <tr><td>10</td><td><code>CRC_L</code></td><td>CRC 低字节</td><td>暂存</td><td><code>CRC1</code></td></tr>
+            <tr><td>11</td><td><code>CRC_H</code></td><td>CRC 高字节</td><td>计算并比较 CRC16</td><td>成功交付 → <code>SOF0</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout">
+        <span class="label">为什么不用“收完一整包再解析”</span>
+        <p>
+          因为串口是流式的：帧长在收到 LEN 之前未知，而且日志 ASCII 会混在数据里。
+          逐字节状态机只需要常数大小的缓冲（<code>s_frame</code> + <code>s_body</code>），
+          处理时间和内存都与“当前帧长度”相关，不会因为一帧没收完就阻塞整个主循环。
+        </p>
+      </div>
+
+      <h3>5.4 ISR 与状态机的边界</h3>
+      <div class="code-block">
+        <div class="code-head"><span>bootloader/Src/port_uart.c#L110-L124</span><span>接收中断只做两件事</span></div>
+<pre><code>void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart-&gt;Instance == USART1)
+    {
+        uint16_t next = (uint16_t)((s_head + 1u) % UART_RX_RING_SIZE);
+
+        if (next != s_tail)
+        {
+            s_ring[s_head] = s_rx_byte;   /* 1. 放进环形缓冲 */
+            s_head = next;
+        }
+        /* 环形缓冲满时：不覆盖旧数据，丢新字节；上位机等不到 ACK 会重传 */
+        (void)HAL_UART_Receive_IT(&amp;huart1, &amp;s_rx_byte, 1u);  /* 2. 重新挂接收 */
+    }
+}</code></pre>
+      </div>
+      <p>
+        中断里<strong>不解析协议、不写 Flash、不打日志</strong>。
+        解析状态机放在主循环的 <code>BootPortUart_Poll()</code> 里，
+        这样即使某一帧要写 2 KB Flash（20~40 ms），中断仍能继续把后续字节收进环形缓冲。
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>位置</th><th>职责</th><th>不能做什么</th></tr></thead>
+          <tbody>
+            <tr><td>UART 中断</td><td>收 1 字节、入环形缓冲、重新挂接收</td><td>解析协议、写 Flash、阻塞等待</td></tr>
+            <tr><td>主循环 Poll</td><td>逐字节状态机、CRC 校验、交付整帧</td><td>长时间阻塞、动态分配内存</td></tr>
+            <tr><td>BootCore</td><td>根据帧做状态迁移、写 Flash、回 ACK</td><td>直接操作 UART 寄存器</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec06">
+      <div class="section-head">
+        <span class="section-num">06</span>
+        <h2>实战三：C8T6 转发状态机（超时、重试、回退）</h2>
+      </div>
+
+      <p>
+        对应代码：
+        <a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/board_host/Inc/host.h">host.h</a> 与
+        <a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/board_host/Src/host_core.c">host_core.c</a>。
+        这块 C8T6 位于 PC 和目标板之间，做“协议感知转发”：
+        PC 发 8 帧，它缓存成一个窗口再转发给目标；目标的 ACK 再转回 PC。
+        它比 Bootloader 多了两个事件源（上行 PC、下行目标）和超时重试，所以状态更多。
+      </p>
+
+      <h3>6.1 七个状态</h3>
+      <div class="code-block">
+        <div class="code-head"><span>board_host/Inc/host.h#L96-L105</span><span>转发状态枚举</span></div>
+<pre><code>typedef enum
+{
+    HOST_ST_IDLE = 0,       /* 等 PC 的 START */
+    HOST_ST_WAIT_START_ACK, /* START 已转发给 RCT6，等它 ACK */
+    HOST_ST_COLLECT,        /* 正在收 PC 的一个 DATA 窗口 */
+    HOST_ST_WAIT_DATA_ACK,  /* 窗口已转发给 RCT6，等它 ACK */
+    HOST_ST_WAIT_END_ACK,   /* END 已转发，等最终验收 */
+    HOST_ST_DONE,           /* 升级完成 */
+    HOST_ST_ERROR           /* 出错，等 PC 重新 START */
+} HostState;</code></pre>
+      </div>
+
+      <figure class="diagram">
+        <svg viewBox="0 0 940 430" role="img" aria-label="C8T6 转发状态机状态图">
+          <defs>
+            <marker id="hArr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#0f766e"/>
+            </marker>
+            <marker id="hArrO" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#b45309"/>
+            </marker>
+            <marker id="hArrD" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#9f1239"/>
+            </marker>
+          </defs>
+
+          <circle cx="24" cy="82" r="8" fill="#0f766e"/>
+          <line x1="32" y1="82" x2="52" y2="82" class="svg-edge" marker-end="url(#hArr)"/>
+
+          <rect x="56" y="50" width="140" height="64" rx="10" class="svg-state"/>
+          <text x="126" y="78" text-anchor="middle" class="svg-st">IDLE</text>
+          <text x="126" y="97" text-anchor="middle" class="svg-ss">等 START</text>
+
+          <rect x="246" y="50" width="160" height="64" rx="10" class="svg-state"/>
+          <text x="326" y="78" text-anchor="middle" class="svg-st">WAIT_START_ACK</text>
+          <text x="326" y="97" text-anchor="middle" class="svg-ss">等目标确认 START</text>
+
+          <rect x="456" y="50" width="140" height="64" rx="10" class="svg-state2"/>
+          <text x="526" y="78" text-anchor="middle" class="svg-st">COLLECT</text>
+          <text x="526" y="97" text-anchor="middle" class="svg-ss">收 PC 的 8 帧</text>
+
+          <rect x="646" y="50" width="170" height="64" rx="10" class="svg-state2"/>
+          <text x="731" y="78" text-anchor="middle" class="svg-st">WAIT_DATA_ACK</text>
+          <text x="731" y="97" text-anchor="middle" class="svg-ss">等目标确认窗口</text>
+
+          <rect x="646" y="236" width="170" height="64" rx="10" class="svg-state3"/>
+          <text x="731" y="264" text-anchor="middle" class="svg-st">WAIT_END_ACK</text>
+          <text x="731" y="283" text-anchor="middle" class="svg-ss">等最终验收</text>
+
+          <rect x="430" y="236" width="140" height="64" rx="10" class="svg-state3"/>
+          <text x="500" y="264" text-anchor="middle" class="svg-st">DONE</text>
+          <text x="500" y="283" text-anchor="middle" class="svg-ss">升级完成</text>
+
+          <rect x="214" y="236" width="140" height="64" rx="10" class="svg-danger"/>
+          <text x="284" y="264" text-anchor="middle" class="svg-st">ERROR</text>
+          <text x="284" y="283" text-anchor="middle" class="svg-ss">等 PC 重发 START</text>
+
+          <path d="M196,82 L242,82" class="svg-edge" marker-end="url(#hArr)"/>
+          <text x="219" y="66" text-anchor="middle" class="svg-label">START</text>
+
+          <path d="M406,82 L452,82" class="svg-edge" marker-end="url(#hArr)"/>
+          <text x="429" y="66" text-anchor="middle" class="svg-label">ACK</text>
+
+          <path d="M596,82 L642,82" class="svg-edge" marker-end="url(#hArr)"/>
+          <text x="619" y="66" text-anchor="middle" class="svg-label">窗口满/20 ms</text>
+
+          <path d="M731,46 C731,12 800,12 800,46" class="svg-edge2" marker-end="url(#hArrO)"/>
+          <text x="766" y="8" text-anchor="middle" class="svg-label">NACK/PING → 回退重发</text>
+
+          <path d="M646,64 C620,64 620,64 600,64" class="svg-edge" marker-end="url(#hArr)"/>
+          <text x="620" y="118" text-anchor="middle" class="svg-label">ACK OK → 下一窗口</text>
+
+          <path d="M731,114 L731,232" class="svg-edge" marker-end="url(#hArr)"/>
+          <text x="747" y="178" text-anchor="middle" class="svg-label">END</text>
+
+          <path d="M646,268 L574,268" class="svg-edge" marker-end="url(#hArr)"/>
+          <text x="610" y="252" text-anchor="middle" class="svg-label">ACK OK</text>
+
+          <path d="M646,290 C560,330 380,330 354,290" class="svg-edge3" marker-end="url(#hArrD)"/>
+          <text x="500" y="346" text-anchor="middle" class="svg-label">ACK 错误 / 超时</text>
+
+          <path d="M214,268 L126,268 L126,118" class="svg-edge3" marker-end="url(#hArrD)"/>
+          <text x="142" y="205" text-anchor="middle" class="svg-label">START 超时/失败</text>
+
+          <path d="M284,232 C284,180 300,160 300,118" class="svg-edge2" marker-end="url(#hArrO)"/>
+          <text x="330" y="200" text-anchor="middle" class="svg-label">PC 重发 START → 重新走</text>
+
+          <text x="20" y="398" class="svg-note">两个事件源：HostCore_OnUpFrame() 处理 PC；HostCore_OnDownFrame() 处理目标 ACK。</text>
+          <text x="20" y="418" class="svg-note">所有超时都在 HostCore_Task() 里用 tick 轮询，不在中断里跑状态机。</text>
+        </svg>
+        <figcaption>图 6-1　C8T6 转发状态机：数据窗口、ACK、PING 回退、错误收敛</figcaption>
+      </figure>
+
+      <h3>6.2 上行事件：PC 的 START / DATA / END</h3>
+      <div class="code-block">
+        <div class="code-head"><span>board_host/Src/host_core.c#L201-L248</span><span>HandleStart：区分“重发”和“新会话”</span></div>
+<pre><code>static void HostCore_HandleStart(const HostFrame *frame)
+{
+    uint32_t app_len;
+
+    if (frame-&gt;len != 4u)
+    {
+        HostCore_AckUp(HOST_ERR_LEN, s_up_next_seq);
+        return;
+    }
+
+    /* PC 重发 START：只有“本次会话仍在进行”时才直接回 ACK；
+     * DONE/ERROR 后的 START 应当重新走一遍，不能假装成功。 */
+    if ((s_started != 0u) &amp;&amp;
+        ((s_state == HOST_ST_WAIT_START_ACK) ||
+         (s_state == HOST_ST_COLLECT) ||
+         (s_state == HOST_ST_WAIT_DATA_ACK) ||
+         (s_state == HOST_ST_WAIT_END_ACK)))
+    {
+        HostCore_AckUp(HOST_OK, 0u);
+        return;
+    }
+
+    if ((s_state != HOST_ST_IDLE) &amp;&amp; (s_state != HOST_ST_ERROR) &amp;&amp;
+        (s_state != HOST_ST_DONE))
+    {
+        HostCore_AckUp(HOST_ERR_STATE, s_up_next_seq);
+        return;
+    }
+
+    app_len = HostCore_ReadLe32(&amp;frame-&gt;payload[0]);
+    if ((app_len == 0u) || (app_len &gt; HOST_APP_MAX_SIZE))
+    {
+        HostCore_AckUp(HOST_ERR_LEN, 0u);
+        return;
+    }
+
+    HostCore_ResetSession();
+    s_total_len = app_len;
+    s_state = HOST_ST_WAIT_START_ACK;
+    s_last_down_ms = HostPort_GetTick();
+    HostCore_SendStartDown();
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">这段为什么这么绕</div>
+        <ol>
+          <li><strong>START 可能重发</strong>：PC 没收到 ACK 会重发 START。如果此时会话已经在进行，直接回 ACK 即可，不能再清空窗口、也不能重复转发给目标。</li>
+          <li><strong>DONE/ERROR 后的 START 必须重新走</strong>：这两个状态代表“上一轮已经结束”，不能因为 <code>s_started</code> 还是 1 就直接假装成功。</li>
+          <li><strong>长度守卫</strong>：0 或超过 App 区上限直接拒绝，避免后续窗口计算溢出。</li>
+          <li><strong>只改状态，不阻塞</strong>：<code>HostCore_SendStartDown()</code> 只发帧，不等目标回复；等的动作交给 <code>HostCore_Task()</code> 的超时轮询。</li>
+        </ol>
+      </div>
+
+      <h3>6.3 窗口与回退：状态机如何记住“发到哪”</h3>
+      <div class="code-block">
+        <div class="code-head"><span>board_host/Src/host_core.c#L143-L185</span><span>窗口发送与从中间重发</span></div>
+<pre><code>static void HostCore_SendWindow(void)
+{
+    if (s_window_count == 0u)
+    {
+        return;
+    }
+
+    for (uint8_t i = 0; i &lt; s_window_count; i++)
+    {
+        HostCore_SendDataDown(&amp;s_window[i]);
+    }
+
+    s_state = HOST_ST_WAIT_DATA_ACK;
+    s_last_down_ms = HostPort_GetTick();
+    s_retry = 0u;   /* 新窗口，重试计数清零 */
+}
+
+static int HostCore_ResendFrom(uint16_t seq)
+{
+    uint16_t window_end = (uint16_t)(s_window_start_seq + s_window_count);
+    uint16_t index;
+
+    if ((seq &lt; s_window_start_seq) || (seq &gt;= window_end))
+    {
+        return 0;   /* 目标要的序号不在当前窗口，无法回退 */
+    }
+
+    index = (uint16_t)(seq - s_window_start_seq);
+    for (uint16_t i = index; i &lt; s_window_count; i++)
+    {
+        HostCore_SendDataDown(&amp;s_window[i]);
+    }
+
+    s_state = HOST_ST_WAIT_DATA_ACK;
+    s_last_down_ms = HostPort_GetTick();
+    s_retry = 0u; /* 目标给了新序号，重试计数重新开始 */
+    return 1;
+}</code></pre>
+      </div>
+      <p>
+        这里的状态机不只记“处于哪个阶段”，还记了<strong>窗口起点、窗口内帧数、已确认序号</strong>。
+        这些是状态的“上下文数据”，它们和状态一起构成完整的状态机实例。
+        如果把 <code>s_window_start_seq</code> 弄丢，收到 NACK 时就无法从正确位置重发。
+      </p>
+
+      <h3>6.4 超时轮询：所有“等”都变成状态迁移</h3>
+      <div class="code-block">
+        <div class="code-head"><span>board_host/Src/host_core.c#L485-L553</span><span>HostCore_Task 的超时处理（节选）</span></div>
+<pre><code>void HostCore_Task(void)
+{
+    HostFrame frame;
+    uint32_t now = HostPort_GetTick();
+
+    /* 1. 收 PC 的帧；收到 DATA 就入窗口 */
+    while (HostPort_PollUp(&amp;frame) != 0)
+    {
+        HostCore_OnUpFrame(&amp;frame);
+    }
+
+    /* 2. 收 RCT6 的 ACK；更新窗口/回退/完成 */
+    while (HostPort_PollDown(&amp;frame) != 0)
+    {
+        HostCore_OnDownFrame(&amp;frame);
+    }
+
+    /* 3. PC 发完 8 帧后不会发“窗口结束”标记，
+     *    用 20 ms 帧间间隔判断这一窗口已经发完。 */
+    if ((s_state == HOST_ST_COLLECT) &amp;&amp; (s_window_count &gt; 0u) &amp;&amp;
+        ((now - s_last_up_ms) &gt;= HOST_WINDOW_GAP_MS))
+    {
+        HostCore_SendWindow();
+    }
+
+    /* 4. START 超时：重发 START；多次失败才告诉 PC */
+    if ((s_state == HOST_ST_WAIT_START_ACK) &amp;&amp;
+        ((now - s_last_down_ms) &gt;= HOST_START_TIMEOUT_MS))
+    {
+        if (s_retry &lt; HOST_START_RETRY_MAX)
+        {
+            s_retry++;
+            s_last_down_ms = now;
+            HostCore_SendStartDown();
+        }
+        else
+        {
+            HostCore_AckUp(HOST_ERR_STATE, 0u);
+            s_state = HOST_ST_ERROR;
+        }
+    }
+
+    /* 5. DATA 窗口超时：先 PING 问目标期望 seq，再等 ACK；
+     *    ACK 到达后 HostCore_OnDownFrame() 会从 next_seq 重发。 */
+    if ((s_state == HOST_ST_WAIT_DATA_ACK) &amp;&amp;
+        ((now - s_last_down_ms) &gt;= HOST_DATA_TIMEOUT_MS))
+    {
+        if (s_retry &lt; HOST_DATA_RETRY_MAX)
+        {
+            s_retry++;
+            s_last_down_ms = now;
+            HostCore_SendPingDown();
+        }
+        else
+        {
+            HostCore_AckUp(HOST_ERR_STATE, s_up_acked_seq);
+            s_state = HOST_ST_ERROR;
+        }
+    }
+
+    /* 6. END 超时：目标可能已经跳 App，ACK 丢失；只能报错，
+     *    不能假装成功，否则 PC 会以为升级完成。 */
+    if ((s_state == HOST_ST_WAIT_END_ACK) &amp;&amp;
+        ((now - s_last_down_ms) &gt;= HOST_END_TIMEOUT_MS))
+    {
+        HostCore_AckUp(HOST_ERR_STATE, s_up_next_seq);
+        s_state = HOST_ST_ERROR;
+    }
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">逻辑拆解</div>
+        <ol>
+          <li><strong>先收两类事件，再统一处理超时</strong>：避免“ACK 已经到了，但超时先触发”的竞态。事件处理会刷新 <code>s_last_down_ms</code>，超时判断自然不再成立。</li>
+          <li><strong>窗口结束靠 20 ms 间隔推断</strong>：协议里没有“窗口结束”标记，PC 发完 8 帧会停顿等 ACK，所以用帧间间隔作为隐含事件。这是一个“时间即事件”的典型例子。</li>
+          <li><strong>DATA 超时先 PING</strong>：不盲目重发整个窗口，而是问目标“你期望的 seq 是多少”，再从那个位置回退，减少无效流量。</li>
+          <li><strong>END 超时不假装成功</strong>：目标可能已经跳 App，ACK 丢了。此时只能报错让 PC 重新确认，不能回 OK 让 PC 以为升级完成。</li>
+        </ol>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>状态</th><th>等待的事件</th><th>超时动作</th><th>失败后的状态</th></tr></thead>
+          <tbody>
+            <tr><td><code>WAIT_START_ACK</code></td><td>目标回 START ACK</td><td>重发 START，最多 <code>HOST_START_RETRY_MAX</code> 次</td><td><code>ERROR</code></td></tr>
+            <tr><td><code>COLLECT</code></td><td>PC 继续发 DATA；20 ms 无新帧表示窗口结束</td><td>把当前窗口转发给目标</td><td><code>WAIT_DATA_ACK</code></td></tr>
+            <tr><td><code>WAIT_DATA_ACK</code></td><td>目标 ACK / NACK</td><td>发 PING 查询 <code>next_seq</code>，最多 <code>HOST_DATA_RETRY_MAX</code> 次</td><td><code>ERROR</code></td></tr>
+            <tr><td><code>WAIT_END_ACK</code></td><td>目标 END ACK</td><td>直接报错（不能假设成功）</td><td><code>ERROR</code></td></tr>
+            <tr><td><code>ERROR</code></td><td>PC 重新发 START</td><td>—</td><td><code>WAIT_START_ACK</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec07">
+      <div class="section-head">
+        <span class="section-num">07</span>
+        <h2>实战四：按键扫描——隐式状态机与显式消抖</h2>
+      </div>
+
+      <p>
+        对应代码：
+        <a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/app/key/key.c">key.c</a>、
+        <a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/app/key/key.h">key.h</a>。
+        这是整个项目里最容易被忽略的状态机：它没有 <code>enum State</code>，
+        只用了一个 <code>key-&gt;pre</code> 保存上次电平，但它本质上就是一个两状态机。
+      </p>
+
+      <h3>7.1 现有代码：一个“两状态隐式 FSM”</h3>
+      <div class="code-block">
+        <div class="code-head"><span>app/key/key.c#L35-L66</span><span>当前按键扫描</span></div>
+<pre><code>void vkeyOneSca(key_Handle* key){
+    GPIO_PinState cur = key-&gt;Init.keyReadPin();
+
+    /* cur != pre：电平发生变化；cur == RESET：当前是低电平（按下） */
+    if((cur != key-&gt;pre) &amp;&amp; cur == GPIO_PIN_RESET){
+        job_t job;
+        job.id = key-&gt;id;
+        job.xfu = key-&gt;Init.ClickCallback;
+        job.arg = key-&gt;Init.arg;
+
+#ifdef BM_BAREMETAL
+        bmKeyPush(job);                 /* 裸机：进静态环形队列 */
+#else
+        if(key-&gt;rounte == ROUTE_QUEUE){
+            xQueueSend(xKeysQue, &amp;job, 0);       /* 普通回调队列 */
+        }else if(key-&gt;rounte == ROUTE_SLOW){
+            xQueueSend(xSlowKeyQue, &amp;job, 0);    /* 慢回调专用队列 */
+        }else{
+            xSemaphoreGive(key-&gt;xSem);           /* 信号量方式 */
+        }
+#endif
+    }
+
+    key-&gt;pre = cur;   /* 保存本次电平，作为下一次比较的“状态” */
+}</code></pre>
+      </div>
+
+      <p>把它翻译成状态机语言：</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>当前状态（<code>pre</code>）</th><th>事件（本次采样 <code>cur</code>）</th><th>动作</th><th>下一状态（<code>pre</code> 更新为）</th></tr></thead>
+          <tbody>
+            <tr><td><code>GPIO_PIN_SET</code>（松开）</td><td><code>SET</code></td><td>无</td><td><code>SET</code></td></tr>
+            <tr><td><code>GPIO_PIN_SET</code>（松开）</td><td><code>RESET</code></td><td>投递按键事件</td><td><code>RESET</code></td></tr>
+            <tr><td><code>GPIO_PIN_RESET</code>（按下）</td><td><code>SET</code></td><td>无（不产生“抬起”事件）</td><td><code>SET</code></td></tr>
+            <tr><td><code>GPIO_PIN_RESET</code>（按下）</td><td><code>RESET</code></td><td>无</td><td><code>RESET</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        它只检测“下降沿”，没有消抖，也没有“松开事件”。
+        在机械按键上，一次按下会产生多次抖动，如果抖动跨了两个 10 ms 扫描周期，
+        就会连续投递多个 <code>job_t</code>，表现为“按一下触发多次”。
+      </p>
+
+      <div class="callout warn">
+        <span class="label">现有代码的隐含前提</span>
+        <p>
+          <code>vkeyOneSca()</code> 假设“读到低电平就是稳定按下”。
+          如果按键硬件已经有 RC 滤波，或者扫描周期远大于抖动时间，这个假设可能成立；
+          但从软件角度，它不是一个可证明的消抖状态机。面试被追问“你怎么消抖”时，
+          要能说清楚这一点，而不是把边沿检测说成消抖。
+        </p>
+      </div>
+
+      <h3>7.2 显式四状态消抖状态机</h3>
+      <p>
+        下面是一份可以直接替换 <code>vkeyOneSca()</code> 的思路代码（笔记示例，未改动项目源文件）。
+        它把“可能抖动”的两个中间状态显式表示出来，只有连续 N 次采样都稳定，才确认按下或松开。
+      </p>
+
+      <figure class="diagram">
+        <svg viewBox="0 0 920 380" role="img" aria-label="四状态按键消抖状态机">
+          <defs>
+            <marker id="kArr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#0f766e"/>
+            </marker>
+            <marker id="kArrO" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+              <path d="M0,0 L0,6 L9,3 z" fill="#b45309"/>
+            </marker>
+          </defs>
+
+          <circle cx="30" cy="106" r="8" fill="#0f766e"/>
+          <line x1="38" y1="106" x2="60" y2="106" class="svg-edge" marker-end="url(#kArr)"/>
+
+          <rect x="64" y="72" width="150" height="68" rx="10" class="svg-state"/>
+          <text x="139" y="100" text-anchor="middle" class="svg-st">RELEASED</text>
+          <text x="139" y="120" text-anchor="middle" class="svg-ss">稳定松开</text>
+
+          <rect x="290" y="72" width="180" height="68" rx="10" class="svg-state2"/>
+          <text x="380" y="100" text-anchor="middle" class="svg-st">PRESS_DEBOUNCE</text>
+          <text x="380" y="120" text-anchor="middle" class="svg-ss">疑似按下，计数</text>
+
+          <rect x="552" y="72" width="150" height="68" rx="10" class="svg-state3"/>
+          <text x="627" y="100" text-anchor="middle" class="svg-st">PRESSED</text>
+          <text x="627" y="120" text-anchor="middle" class="svg-ss">稳定按下</text>
+
+          <rect x="552" y="252" width="150" height="68" rx="10" class="svg-state2"/>
+          <text x="627" y="280" text-anchor="middle" class="svg-st">RELEASE_DEBOUNCE</text>
+          <text x="627" y="300" text-anchor="middle" class="svg-ss">疑似松开，计数</text>
+
+          <path d="M214,106 L286,106" class="svg-edge" marker-end="url(#kArr)"/>
+          <text x="250" y="90" text-anchor="middle" class="svg-label">读到 0</text>
+          <text x="250" y="136" text-anchor="middle" class="svg-label2">cnt = 1</text>
+
+          <path d="M470,106 L548,106" class="svg-edge" marker-end="url(#kArr)"/>
+          <text x="509" y="90" text-anchor="middle" class="svg-label">连续 N 次 0</text>
+          <text x="509" y="136" text-anchor="middle" class="svg-label2">投递按下事件</text>
+
+          <path d="M380,144 C380,190 330,190 330,144" class="svg-edge2" marker-end="url(#kArrO)"/>
+          <text x="380" y="205" text-anchor="middle" class="svg-label">读到 1 → 取消，回 RELEASED</text>
+
+          <path d="M627,144 L627,248" class="svg-edge2" marker-end="url(#kArrO)"/>
+          <text x="643" y="198" text-anchor="middle" class="svg-label">读到 1，cnt=1</text>
+
+          <path d="M552,286 C450,330 260,330 139,286 L139,144" class="svg-edge" marker-end="url(#kArr)"/>
+          <text x="345" y="350" text-anchor="middle" class="svg-label">连续 N 次 1 → 稳定松开（可选发释放事件）</text>
+
+          <path d="M627,248 C690,220 690,180 627,144" class="svg-edge2" marker-end="url(#kArrO)"/>
+          <text x="720" y="200" text-anchor="middle" class="svg-label">抖回 0 → 回 PRESSED</text>
+
+          <text x="24" y="230" class="svg-note">N 的建议值：扫描周期 10 ms 时取 2~3，对应 20~30 ms 消抖。</text>
+        </svg>
+        <figcaption>图 7-1　四状态消抖：把“可能按下/可能松开”显式表示，抖动在中间状态被吸收</figcaption>
+      </figure>
+
+      <div class="code-block">
+        <div class="code-head"><span>key_debounce_fsm.c</span><span>笔记示例：显式消抖状态机</span></div>
+<pre><code>#include &lt;stdint.h&gt;
+
+typedef enum {
+    KEY_RELEASED = 0,        /* 稳定松开 */
+    KEY_PRESS_DEBOUNCE,      /* 疑似按下，正在确认 */
+    KEY_PRESSED,             /* 稳定按下 */
+    KEY_RELEASE_DEBOUNCE     /* 疑似松开，正在确认 */
+} KeyState;
+
+typedef struct {
+    KeyState state;
+    uint8_t  cnt;            /* 连续稳定次数 */
+    uint8_t  id;
+    void   (*on_press)(void *arg);
+    void    *arg;
+} KeyFsm;
+
+#define KEY_DEBOUNCE_N   2u  /* 2 × 10 ms = 20 ms */
+
+/* level：逻辑电平，1 = 按下。
+ * 硬件是上拉 + 按键接地，所以读引脚后要取反：
+ *   uint8_t level = (HAL_GPIO_ReadPin(port, pin) == GPIO_PIN_RESET) ? 1u : 0u;
+ */
+void KeyFsm_Scan(KeyFsm *k, uint8_t level)
+{
+    switch (k-&gt;state)
+    {
+    case KEY_RELEASED:
+        if (level != 0u) {
+            k-&gt;cnt = 1u;
+            k-&gt;state = KEY_PRESS_DEBOUNCE;      /* 先不确认，进入观察 */
+        }
+        break;
+
+    case KEY_PRESS_DEBOUNCE:
+        if (level != 0u) {
+            k-&gt;cnt++;
+            if (k-&gt;cnt &gt;= KEY_DEBOUNCE_N) {
+                k-&gt;state = KEY_PRESSED;         /* 连续 N 次都按下，确认 */
+                if (k-&gt;on_press != 0) {
+                    k-&gt;on_press(k-&gt;arg);        /* 只投事件/做轻量动作 */
+                }
+            }
+        } else {
+            k-&gt;cnt = 0u;
+            k-&gt;state = KEY_RELEASED;            /* 抖回去了，取消 */
+        }
+        break;
+
+    case KEY_PRESSED:
+        if (level == 0u) {
+            k-&gt;cnt = 1u;
+            k-&gt;state = KEY_RELEASE_DEBOUNCE;    /* 先不确认松开 */
+        }
+        break;
+
+    case KEY_RELEASE_DEBOUNCE:
+        if (level == 0u) {
+            k-&gt;cnt++;
+            if (k-&gt;cnt &gt;= KEY_DEBOUNCE_N) {
+                k-&gt;cnt = 0u;
+                k-&gt;state = KEY_RELEASED;        /* 确认松开 */
+            }
+        } else {
+            k-&gt;state = KEY_PRESSED;             /* 抖回按下，取消松开 */
+        }
+        break;
+
+    default:
+        k-&gt;state = KEY_RELEASED;
+        k-&gt;cnt = 0u;
+        break;
+    }
+}</code></pre>
+      </div>
+
+      <div class="annot">
+        <div class="annot-title">逻辑拆解</div>
+        <ol>
+          <li><strong>四个状态缺一不可</strong>：<code>RELEASED</code> 和 <code>PRESSED</code> 是稳定态；两个 <code>DEBOUNCE</code> 是过渡态。去掉过渡态，就退化成原来的边沿检测。</li>
+          <li><strong>计数阈值 N</strong>：扫描周期 10 ms、N=2 表示连续 20 ms 都读到同一电平才确认。N 越大越抗抖，但响应越慢；一般 2~3 足够。</li>
+          <li><strong>确认按下时只做“投事件”</strong>：<code>on_press</code> 里应把 <code>job_t</code> 投进队列，由 KEYWORK/KEYSLOW 任务执行。扫描任务不能被 DAC 重配置、波表重算这类慢操作阻塞。</li>
+          <li><strong>松开也可以产生事件</strong>：长按、组合键、双击都需要“按下/松开”两个边沿；当前项目只需要按下，所以 <code>on_press</code> 一个回调就够。</li>
+        </ol>
+      </div>
+
+      <h3>7.3 扫描节拍与任务边界</h3>
+      <p>
+        按键扫描由 <code>vKeyScanTask()</code> 每 10 ms 调一次（或由 BmCore 的 10 ms 分频调用）。
+        这个节拍决定了消抖时间的粒度：
+      </p>
+      <div class="formula">
+        消抖时间 = <span class="hl">扫描周期 × N</span><br>
+        <span class="dim">例：10 ms × 2 = 20 ms；10 ms × 3 = 30 ms</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>扫描周期</th><th>N</th><th>确认延迟</th><th>适用</th></tr></thead>
+          <tbody>
+            <tr><td>10 ms</td><td>2</td><td>约 20 ms</td><td>普通面板按键，响应快</td></tr>
+            <tr><td>10 ms</td><td>3</td><td>约 30 ms</td><td>抖动较大的机械按键</td></tr>
+            <tr><td>20 ms</td><td>2</td><td>约 40 ms</td><td>低功耗、慢扫描场景</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        注意：扫描任务只负责“采样 + 状态迁移 + 投事件”，
+        真正的业务回调由消费者任务执行。
+        这和 Bootloader 的“中断只收字节、主循环解析”是同一个设计原则：
+        <strong>状态机只做决策，慢动作交给专门的执行者。</strong>
+      </p>
+
+      <div class="callout">
+        <span class="label">和现有代码的关系</span>
+        <p>
+          现有 <code>vkeyOneSca()</code> 可以看作这个四状态机的“退化版”：
+          它只有 <code>RELEASED/PRESSED</code> 两个稳定态，没有过渡态和计数。
+          如果项目后续出现“按一下触发多次”的现场问题，最直接的修复就是把 <code>pre</code> 扩展成
+          <code>state + cnt</code>，而不是在回调里加 <code>vTaskDelay</code> 或延时重试。
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec08">
+      <div class="section-head">
+        <span class="section-num">08</span>
+        <h2>进阶：层次状态机与事件驱动</h2>
+      </div>
+
+      <h3>8.1 什么时候状态会“爆炸”</h3>
+      <p>
+        当多个状态共享大量相同行为时，平铺状态机会出现重复代码。
+        例如一个“设备”有 <code>IDLE / RUN / FAULT</code>，每个状态下又分
+        <code>本地控制 / 远程控制</code>，平铺就要写 3×2=6 个状态；
+        如果再加“调试模式”，就变成 3×2×2=12 个。每加一个维度，状态数乘倍增长。
+      </p>
+      <p>
+        层次状态机（Hierarchical State Machine，HSM）用“父状态”承载公共行为：
+        子状态没有处理的事件，自动冒泡给父状态。
+        这样 <code>FAULT</code> 只需要在父状态处理一次，所有子状态都继承。
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>方案</th><th>代表实现</th><th>特点</th><th>适用</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>平铺 FSM</td><td>本项目 switch-case</td>
+              <td>简单、直观、无框架依赖；状态多时重复代码多</td>
+              <td>状态 ≤ 10、单一职责的模块</td>
+            </tr>
+            <tr>
+              <td>层次状态机 HSM</td>
+              <td><a href="https://github.com/QuantumLeaps/qpc" target="_blank" rel="noopener">QuantumLeaps QP/C</a>、
+                  <a href="https://docs.zephyrproject.org/latest/services/smf/" target="_blank" rel="noopener">Zephyr SMF</a></td>
+              <td>父状态复用公共行为，支持 entry/exit/run 动作；需要理解事件冒泡</td>
+              <td>UI 菜单、设备模式、协议栈、状态有层级关系</td>
+            </tr>
+            <tr>
+              <td>状态表 + 事件队列</td><td>自建轻量框架</td>
+              <td>状态机只消费事件，任务/中断只投事件；解耦最好</td>
+              <td>RTOS 下多个事件源、需要严格时序</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>8.2 Zephyr SMF 的 entry / run / exit</h3>
+      <p>
+        Zephyr 的 State Machine Framework（SMF）把每个状态拆成三个函数：
+        <code>entry</code>（进入时执行一次）、<code>run</code>（状态运行期间处理事件）、
+        <code>exit</code>（离开时执行一次）。父状态可以被子状态继承，
+        子状态未处理的事件会冒泡到父状态。
+        这正是“进入动作/退出动作”最清晰的工程化表达。
+      </p>
+      <div class="code-block">
+        <div class="code-head"><span>Zephyr SMF 风格（伪代码）</span><span>entry / run / exit</span></div>
+<pre><code>/* 每个状态 = 三个可选函数 */
+static void idle_entry(void *obj)  { /* 进入空闲：关电机、灭灯 */ }
+static enum smf_state_result idle_run(void *obj)
+{
+    /* 运行期间：处理事件；返回 HANDLED 表示不再冒泡给父状态 */
+    return SMF_EVENT_HANDLED;
+}
+static void idle_exit(void *obj)   { /* 离开空闲：清计数器 */ }
+
+/* 状态对象把三个函数和父状态绑在一起 */
+static const struct smf_state states[] = {
+    [STATE_IDLE] = SMF_CREATE_STATE(idle_entry, idle_run, idle_exit, NULL, NULL),
+    /* ... */
+};</code></pre>
+      </div>
+      <p class="small">
+        参考：<a href="https://docs.zephyrproject.org/latest/services/smf/" target="_blank" rel="noopener">Zephyr State Machine Framework 文档</a>。
+        本项目没有引入 SMF，因为 Bootloader 只有 3 个状态，引入框架反而增加依赖；
+        但理解 entry/run/exit 对写好自己的 switch-case 状态机很有帮助。
+      </p>
+
+      <h3>8.3 事件队列 + 单所有者任务</h3>
+      <p>
+        在 FreeRTOS 项目里，状态机最稳妥的并发模型是：
+        <strong>中断/其他任务只投事件，唯一的所有者任务消费事件并跑状态机</strong>。
+        这样状态变量永远只被一个任务读写，不需要互斥锁，也不会出现“状态迁移到一半被抢占”的撕裂。
+      </p>
+      <div class="code-block">
+        <div class="code-head"><span>fsm_task.c</span><span>FreeRTOS 事件队列骨架</span></div>
+<pre><code>#include "FreeRTOS.h"
+#include "queue.h"
+#include "task.h"
+
+typedef enum { FSM_EV_START, FSM_EV_DATA, FSM_EV_TIMEOUT, FSM_EV_RESET } FsmEventId;
+
+typedef struct {
+    FsmEventId id;
+    uint32_t   param;      /* 事件附带的数据，例如 seq、错误码 */
+} FsmEvent;
+
+static QueueHandle_t s_fsm_queue;
+
+/* 中断里投事件：必须用 FromISR 版本 */
+void FSM_PostFromISR(FsmEventId id, uint32_t param, BaseType_t *woken)
+{
+    FsmEvent ev = { .id = id, .param = param };
+    (void)xQueueSendFromISR(s_fsm_queue, &amp;ev, woken);
+}
+
+/* 其它任务投事件：非阻塞，队列满就丢/记日志 */
+int FSM_Post(FsmEventId id, uint32_t param)
+{
+    FsmEvent ev = { .id = id, .param = param };
+    return (xQueueSend(s_fsm_queue, &amp;ev, 0) == pdTRUE) ? 1 : 0;
+}
+
+static void FsmTask(void *arg)
+{
+    FsmEvent ev;
+    (void)arg;
+
+    for (;;) {
+        if (xQueueReceive(s_fsm_queue, &amp;ev, portMAX_DELAY) == pdTRUE) {
+            /* 只有这个任务调用状态机，天然串行，不需要锁 */
+            Fsm_Dispatch(ev.id, ev.param);
+        }
+    }
+}</code></pre>
+      </div>
+      <div class="callout warn">
+        <span class="label">三条铁律</span>
+        <p>
+          1. 状态变量只由所有者任务写；<br>
+          2. 状态处理函数里不许阻塞（<code>vTaskDelay</code>、等信号量、等 Flash 完成）；<br>
+          3. 慢动作（写 Flash、刷屏、发长报文）要么拆成子状态，要么交给低优先级任务。
+        </p>
+      </div>
+
+      <h3>8.4 状态机怎么测试</h3>
+      <p>
+        状态机最大的优势之一是可测试。把硬件动作抽象成函数指针或弱符号，
+        就可以在 PC 上编译同一份 <code>fsm.c</code>，喂事件序列并断言状态：
+      </p>
+      <div class="code-block">
+        <div class="code-head"><span>test_fsm.c</span><span>不依赖硬件的状态机单测</span></div>
+<pre><code>#include "unity.h"
+#include "fsm.h"
+
+/* 用测试桩替换真实动作，记录调用次数 */
+static int motor_start_calls;
+static void test_act_start(void) { motor_start_calls++; }
+
+void test_start_from_idle(void)
+{
+    Fsm_Init();
+    Fsm_SetAction(ACT_START, test_act_start);   /* 注入测试桩 */
+
+    TEST_ASSERT_EQUAL_INT(1, Fsm_Dispatch(EV_START));
+    TEST_ASSERT_EQUAL_INT(ST_RUN, Fsm_GetState());
+    TEST_ASSERT_EQUAL_INT(1, motor_start_calls);
+}
+
+void test_stop_is_ignored_in_idle(void)
+{
+    Fsm_Init();
+    TEST_ASSERT_EQUAL_INT(0, Fsm_Dispatch(EV_STOP));  /* 未定义迁移 */
+    TEST_ASSERT_EQUAL_INT(ST_IDLE, Fsm_GetState());
+}</code></pre>
+      </div>
+      <p>
+        本项目的 Bootloader 也可以这样测：把 <code>g_bootPort</code> 换成一个“脚本化端口”，
+        按顺序返回 <code>START/DATA/END</code> 帧，断言最终 Meta 状态和 ACK 序列。
+        这比每次烧板子、手动发串口要快得多。
+      </p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec09">
+      <div class="section-head">
+        <span class="section-num">09</span>
+        <h2>设计检查清单与常见坑</h2>
+      </div>
+
+      <h3>9.1 写完状态机前的 12 项自检</h3>
+      <ul class="checklist">
+        <li>状态是否用 <code>enum</code> 表示，而不是裸数字？</li>
+        <li>每个状态是否都处理了“不接受该事件”的情况？</li>
+        <li>是否有 <code>default</code> 分支处理状态变量被写坏？</li>
+        <li>所有超时是否都有明确的下一状态，而不是永远等？</li>
+        <li>状态迁移时，动作和状态赋值的顺序是否全项目统一？</li>
+        <li>进入/退出动作是否只执行一次，而不是每个事件都执行？</li>
+        <li>是否只有一个任务/上下文写状态变量？</li>
+        <li>ISR 是否只投事件，没有直接跑状态机或写 Flash？</li>
+        <li>状态处理函数里是否有 <code>HAL_Delay</code>、<code>vTaskDelay</code>、死等循环？</li>
+        <li>队列满时事件丢了，是否有计数/日志，能被发现？</li>
+        <li>状态图是否和代码一一对应，新增状态是否同步更新图？</li>
+        <li>是否能用事件序列写出至少 3 个单元测试（正常/丢帧/超时）？</li>
+      </ul>
+
+      <h3>9.2 常见坑与修复</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>坑</th><th>现象</th><th>根因</th><th>修复</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>ISR 里跑完整状态机</td>
+              <td>串口丢字节、系统卡顿、HardFault</td>
+              <td>中断执行时间过长，或调用了非 <code>FromISR</code> 的 RTOS API</td>
+              <td>ISR 只入队/置标志，状态机在主循环或任务里跑</td>
+            </tr>
+            <tr>
+              <td>多任务共享状态变量</td>
+              <td>偶发“状态跳到不可能的值”</td>
+              <td>两个任务同时写 <code>s_state</code>，产生竞争</td>
+              <td>单一所有者；或加临界区/互斥锁</td>
+            </tr>
+            <tr>
+              <td>忘记超时</td>
+              <td>状态机永远停在 <code>WAIT_ACK</code></td>
+              <td>只处理“收到 ACK”，没处理“ACK 永远不来”</td>
+              <td>每个等待状态都配一个超时迁移</td>
+            </tr>
+            <tr>
+              <td>状态处理里死等</td>
+              <td>按键无响应、看门狗复位</td>
+              <td>在状态函数里 <code>HAL_Delay</code>/轮询外设</td>
+              <td>改成“发起动作 + 记时间戳 + 下轮检查完成”</td>
+            </tr>
+            <tr>
+              <td>只处理正常路径</td>
+              <td>坏帧导致状态卡死或越界</td>
+              <td>没有 <code>default</code>、没有长度/CRC 守卫</td>
+              <td>每个输入先做边界检查，未知事件回错误态</td>
+            </tr>
+            <tr>
+              <td>状态爆炸</td>
+              <td>switch 越写越长，重复代码多</td>
+              <td>多个维度直接相乘</td>
+              <td>拆子状态机，或使用层次状态机</td>
+            </tr>
+            <tr>
+              <td>没有退出动作</td>
+              <td>切走后 PWM 还在输出、定时器还在跑</td>
+              <td>只在进入时初始化，离开时没清理</td>
+              <td>为每个状态补 <code>on_exit</code>，或统一在迁移函数里清理</td>
+            </tr>
+            <tr>
+              <td>事件队列溢出</td>
+              <td>连续按键丢事件、协议偶发不响应</td>
+              <td>队列深度按“平均速率”算，没考虑突发</td>
+              <td>按最坏突发估算深度；满时记日志并丢弃最旧/最新</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout danger">
+        <span class="label">本项目已经踩过的坑</span>
+        <p>
+          按键慢回调（DAC 重配置、波表重算）如果直接在扫描任务里执行，会阻塞公共按键队列，
+          导致连续按键丢键。项目的解决方式是拆出 <code>xSlowKeyQue</code> 和唯一的
+          <code>KEYSLOW</code> 任务，让慢动作串行执行——这本质上也是“状态机只做决策，
+          执行者分离”的思想。
+        </p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="section" id="sec10">
+      <div class="section-head">
+        <span class="section-num">10</span>
+        <h2>面试怎么讲 + 参考资料</h2>
+      </div>
+
+      <h3>10.1 结合本项目的六个问答</h3>
+
+      <div class="qa">
+        <div class="q">Q1：你项目里哪里用了状态机？</div>
+        <div class="a">
+          <p>
+            三层：第一层是 Bootloader 的升级会话状态机（WAIT/RECV/DONE），
+            第二层是 UART 的逐字节解析状态机（SOF0→…→CRC1），
+            第三层是 C8T6 的转发状态机（IDLE→WAIT_START_ACK→COLLECT→WAIT_DATA_ACK→WAIT_END_ACK）。
+            另外按键扫描的 <code>pre</code> 电平比较本质上也是一个两状态机。
+          </p>
+        </div>
+      </div>
+
+      <div class="qa">
+        <div class="q">Q2：为什么不用一堆标志位？</div>
+        <div class="a">
+          <p>
+            标志位可以任意组合，非法组合无法拦截；状态机把“当前阶段”收敛成一个枚举，
+            每个事件只在合法状态下处理，未知事件回错误码。
+            代码结构还能和状态图一一对应，方便评审和测试。
+          </p>
+        </div>
+      </div>
+
+      <div class="qa">
+        <div class="q">Q3：Bootloader 怎么保证掉电安全？</div>
+        <div class="a">
+          <p>
+            START 只记录长度，不擦 Flash、不作废 Meta；只有第一帧真正要写 Flash 的 DATA 到来时，
+            才把 Meta 标成 UPDATING。END 时依次校验长度、整包 CRC32、App 栈顶/复位向量，
+            全部通过才写 VALID，然后才跳转。任何一步失败都不写 VALID，
+            下次上电停在 Boot，不会跳半截程序。
+          </p>
+        </div>
+      </div>
+
+      <div class="qa">
+        <div class="q">Q4：状态机怎么和中断/RTOS 配合？</div>
+        <div class="a">
+          <p>
+            中断只做最短的事：UART 中断把字节放进环形缓冲；按键扫描只投事件。
+            状态机在主线/任务上下文运行，保证不会在中断里写 Flash 或调用阻塞 API。
+            FreeRTOS 下用单一所有者任务消费事件队列，状态变量不需要锁。
+          </p>
+        </div>
+      </div>
+
+      <div class="qa">
+        <div class="q">Q5：丢帧/超时怎么处理？</div>
+        <div class="a">
+          <p>
+            Bootloader 用 16 位序号：<code>seq &lt; next</code> 只回 ACK 不重写；
+            <code>seq &gt; next</code> 回 NACK 让上位机回退；5 秒没有新帧就回到 WAIT。
+            C8T6 转发在 DATA 超时后先发 PING 查询目标的 <code>next_seq</code>，
+            再从那个位置重发，重试多次仍失败才进入 ERROR。
+          </p>
+        </div>
+      </div>
+
+      <div class="qa">
+        <div class="q">Q6：怎么测试状态机？</div>
+        <div class="a">
+          <p>
+            把硬件动作抽象成函数指针或端口接口，在 PC 上编译同一份状态机代码，
+            按事件序列喂入并断言状态和动作调用次数。
+            正常路径、丢帧、CRC 错、超时、重复 START 都要覆盖。
+            状态机是纯逻辑，测试成本远低于每次烧板子手动发串口。
+          </p>
+        </div>
+      </div>
+
+      <h3>10.2 外部资料</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>资料</th><th>内容</th><th>链接</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>Finite State Machines in Embedded C — A Practical Guide</td>
+              <td>switch / 表驱动 / 函数指针三种写法的完整示例与设计建议</td>
+              <td><a href="https://www.embeddedsoft.net/finite-state-machines-in-embedded-c-a-practical-guide/" target="_blank" rel="noopener">embeddedsoft.net</a></td>
+            </tr>
+            <tr>
+              <td>UT Austin：Finite State Machines</td>
+              <td>Jonathan Valvano 的 FSM 章节，含交通灯、售货机、步进电机和 indexed structure 写法</td>
+              <td><a href="https://users.ece.utexas.edu/~valvano/Volume1/IntroToEmbSys/Ch5_FiniteStateMachines.html" target="_blank" rel="noopener">users.ece.utexas.edu</a></td>
+            </tr>
+            <tr>
+              <td>A Function Pointer Based State Machine</td>
+              <td>函数指针 + 状态迁移矩阵的工程写法</td>
+              <td><a href="https://blog.mbedded.ninja/programming/design-patterns/state-machines/function-pointers/" target="_blank" rel="noopener">blog.mbedded.ninja</a></td>
+            </tr>
+            <tr>
+              <td>Zephyr State Machine Framework</td>
+              <td>entry / run / exit 三函数状态模型，支持层次状态（ancestor）</td>
+              <td><a href="https://docs.zephyrproject.org/latest/services/smf/" target="_blank" rel="noopener">docs.zephyrproject.org</a></td>
+            </tr>
+            <tr>
+              <td>QuantumLeaps QP/C</td>
+              <td>Active Object + 层次状态机（UML statecharts）的嵌入式框架，GitHub 开源</td>
+              <td><a href="https://github.com/QuantumLeaps/qpc" target="_blank" rel="noopener">github.com/QuantumLeaps/qpc</a></td>
+            </tr>
+            <tr>
+              <td>C 语言实现状态机的三种方法</td>
+              <td>中文资料：switch-case、表格驱动、函数指针的对比</td>
+              <td><a href="https://mbb.eet-china.com/tech/t9/192239.html" target="_blank" rel="noopener">mbb.eet-china.com</a></td>
+            </tr>
+            <tr>
+              <td>Embedded State Machine Implementation（Gomez）</td>
+              <td>经典论文，函数指针状态表与状态机实现</td>
+              <td><a href="https://www.state-machine.com/doc/Gomez-ESP2000.pdf" target="_blank" rel="noopener">state-machine.com</a></td>
+            </tr>
+            <tr>
+              <td>Practical UML Statecharts in C/C++（Miro Samek）</td>
+              <td>层次状态机与 Active Object 的系统教材</td>
+              <td><a href="https://www.state-machine.com/psicc2" target="_blank" rel="noopener">state-machine.com/psicc2</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>10.3 本项目代码索引</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文件</th><th>看什么</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/bootloader/Src/boot_core.c">bootloader/Src/boot_core.c</a></td>
+              <td>顶层升级状态机、序号/ACK、Meta 掉电保护、跳转</td>
+            </tr>
+            <tr>
+              <td><a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/bootloader/Src/port_uart.c">bootloader/Src/port_uart.c</a></td>
+              <td>8 状态逐字节解析、4 KB 环形缓冲、ISR 边界</td>
+            </tr>
+            <tr>
+              <td><a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/bootloader/Inc/boot.h">bootloader/Inc/boot.h</a></td>
+              <td>帧格式、命令/状态码、分区与超时参数</td>
+            </tr>
+            <tr>
+              <td><a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/board_host/Inc/host.h">board_host/Inc/host.h</a></td>
+              <td>7 状态枚举与协议接口</td>
+            </tr>
+            <tr>
+              <td><a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/board_host/Src/host_core.c">board_host/Src/host_core.c</a></td>
+              <td>窗口转发、PING 回退、超时重试、单所有者任务</td>
+            </tr>
+            <tr>
+              <td><a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/app/key/key.c">app/key/key.c</a></td>
+              <td>两状态隐式按键 FSM、事件队列投递</td>
+            </tr>
+            <tr>
+              <td><a href="file:///c:/Users/zhouhaoen/OneDrive/Desktop/FreertosGUILab/app/key/key.h">app/key/key.h</a></td>
+              <td><code>key_Handle</code> 结构、<code>pre</code> 状态字段、路由宏</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout">
+        <span class="label">最后一句</span>
+        <p>
+          状态机不是“多写一个 switch”，而是<strong>先把状态图画对，再让代码忠实表达它</strong>。
+          状态图画不出来的流程，代码一定写不清楚；状态图能画出来，代码只是翻译工作。
+        </p>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  嵌入式状态机学习笔记 · 基于 FreertosGUILab 项目代码与公开资料整理 · 2026-12-02<br>
+  代码引用均来自仓库当前工作区；外部资料链接见第 10 节。
+</footer>
+
+</body>
+</html>

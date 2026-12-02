@@ -1,0 +1,10 @@
+# 构建产物
+build/
+compile_commands.json
+.cache/
+
+# 固件/调试产物
+*.elf
+*.map
+*.bin
+*.hex

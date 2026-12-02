@@ -1,0 +1,6 @@
+# shared/ 有自己的 compile_commands.json（63 个 .c 文件，含 HAL 和 system）。
+# 这里只处理 CubeMX hal_conf.h 单独打开时的 unknown_typename 误报。
+If:
+  PathMatch: .*stm32f1xx_hal_conf\.h
+Diagnostics:
+  Suppress: [unknown_typename]

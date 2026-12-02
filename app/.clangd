@@ -1,0 +1,6 @@
+# App 工程独立打开时使用。
+# CubeMX 生成的 hal_conf.h 单独打开会误报 unknown_typename，只关这一条。
+If:
+  PathMatch: .*stm32f1xx_hal_conf\.h
+Diagnostics:
+  Suppress: [unknown_typename]

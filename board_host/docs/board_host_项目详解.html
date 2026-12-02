@@ -1,0 +1,1645 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>board_host 项目详解 · C8T6 协议感知升级中转器</title>
+<style>
+  :root{
+    --bg:#f3f5f8;
+    --surface:#ffffff;
+    --ink:#15202b;
+    --muted:#5f6b7a;
+    --line:#e2e7ee;
+    --accent:#0f766e;
+    --accent-soft:#ecfdf5;
+    --amber:#e8590c;
+    --amber-soft:#fff7ed;
+    --blue:#2563eb;
+    --blue-soft:#eff6ff;
+    --nav:#0b1220;
+    --code:#0f172a;
+    --code-ink:#e6edf7;
+    --shadow:0 8px 30px rgba(15,23,42,.06);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:"Segoe UI","Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif;
+    font-size:16px;
+    line-height:1.78;
+  }
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code,kbd,pre{font-family:"Cascadia Code","JetBrains Mono",Consolas,"Courier New",monospace}
+  code{font-size:.92em}
+
+  /* ---------- 顶部进度条 ---------- */
+  #progress{
+    position:fixed;top:0;left:0;height:3px;width:0;
+    background:linear-gradient(90deg,#14b8a6,#e8590c);
+    z-index:80;transition:width .1s linear;
+  }
+
+  /* ---------- 侧边栏 ---------- */
+  .layout{display:flex;min-height:100vh}
+  .sidebar{
+    position:fixed;inset:0 auto 0 0;width:258px;
+    background:var(--nav);color:#cbd5e1;
+    padding:26px 18px 40px;overflow-y:auto;z-index:30;
+  }
+  .sidebar .brand{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .sidebar .logo{
+    width:34px;height:34px;border-radius:10px;
+    background:linear-gradient(135deg,#14b8a6,#0f766e);
+    display:grid;place-items:center;color:#fff;font-weight:800;font-size:15px;
+  }
+  .sidebar h1{font-size:16px;margin:0;color:#f8fafc;letter-spacing:.2px}
+  .sidebar .tagline{font-size:11.5px;color:#94a3b8;margin:8px 0 20px;line-height:1.6}
+  .nav{display:flex;flex-direction:column;gap:2px}
+  .nav a{
+    display:flex;gap:9px;align-items:flex-start;
+    padding:8px 10px;border-radius:8px;color:#cbd5e1;
+    font-size:13px;line-height:1.45;transition:background .15s,color .15s;
+  }
+  .nav a:hover{background:rgba(148,163,184,.12);text-decoration:none;color:#fff}
+  .nav a.active{background:rgba(45,212,191,.14);color:#5eead4}
+  .nav .idx{font-family:Consolas,monospace;font-size:11px;color:#64748b;min-width:18px;padding-top:2px}
+  .nav a.active .idx{color:#2dd4bf}
+  .sidebar .meta{
+    margin-top:22px;padding-top:16px;border-top:1px solid rgba(148,163,184,.18);
+    font-size:11px;color:#64748b;line-height:1.7;
+  }
+  .sidebar .meta b{color:#94a3b8;font-weight:600}
+
+  /* ---------- 主内容 ---------- */
+  .main{margin-left:258px;width:calc(100% - 258px)}
+  .content{max-width:1120px;margin:0 auto;padding:34px 42px 100px}
+
+  /* ---------- Hero ---------- */
+  .hero{
+    background:
+      radial-gradient(900px 300px at 85% -10%,rgba(20,184,166,.35),transparent 60%),
+      linear-gradient(135deg,#0b1220 0%,#0f2f2b 55%,#0f766e 100%);
+    color:#fff;border-radius:22px;padding:42px 44px 38px;
+    box-shadow:0 20px 50px rgba(15,23,42,.18);
+    position:relative;overflow:hidden;
+  }
+  .hero::after{
+    content:"";position:absolute;right:-60px;bottom:-90px;width:280px;height:280px;
+    border:1px solid rgba(255,255,255,.15);border-radius:50%;
+    box-shadow:0 0 0 40px rgba(255,255,255,.04),0 0 0 80px rgba(255,255,255,.03);
+  }
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:8px;
+    font-size:11.5px;letter-spacing:1.6px;text-transform:uppercase;
+    color:#99f6e4;background:rgba(15,118,110,.28);
+    border:1px solid rgba(94,234,212,.35);
+    padding:5px 11px;border-radius:999px;margin-bottom:18px;
+  }
+  .hero h1{font-size:38px;line-height:1.25;margin:0 0 12px;letter-spacing:-.5px}
+  .hero .sub{font-size:16.5px;color:#cbd5e1;max-width:780px;margin:0 0 24px}
+  .hero .sub b{color:#fff}
+  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;max-width:820px}
+  .stat{
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.13);
+    border-radius:12px;padding:12px 15px;
+  }
+  .stat .k{font-size:21px;font-weight:700;color:#fff;line-height:1.2}
+  .stat .l{font-size:11.5px;color:#a7c4c0;margin-top:3px}
+
+  /* ---------- Section ---------- */
+  section{scroll-margin-top:24px}
+  .sec-head{display:flex;align-items:center;gap:13px;margin:46px 0 14px}
+  .sec-head .num{
+    width:38px;height:38px;flex:0 0 38px;border-radius:11px;
+    background:#0f172a;color:#5eead4;display:grid;place-items:center;
+    font-family:Consolas,monospace;font-size:14px;font-weight:700;
+    box-shadow:0 4px 12px rgba(15,23,42,.16);
+  }
+  .sec-head h2{font-size:25px;margin:0;letter-spacing:-.3px}
+  .sec-head .en{font-size:11px;color:#94a3b8;letter-spacing:1.4px;text-transform:uppercase;margin-top:2px}
+  h3{font-size:18.5px;margin:30px 0 10px;letter-spacing:-.2px}
+  h4{font-size:15.5px;margin:22px 0 8px}
+  p{margin:10px 0}
+  .muted{color:var(--muted)}
+  .small{font-size:13.5px}
+
+  /* ---------- 卡片 ---------- */
+  .card{
+    background:var(--surface);border:1px solid var(--line);border-radius:16px;
+    padding:24px 28px;margin:18px 0;box-shadow:var(--shadow);
+  }
+  .card.tight{padding:18px 22px}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media(max-width:900px){.grid-2,.grid-3{grid-template-columns:1fr}}
+
+  .role-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+  .role-card .role{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+  .role-card h4{margin:0 0 6px;font-size:16px}
+  .role-card p{margin:0;font-size:13.5px;color:var(--muted)}
+  .role-card.pc{border-top:3px solid #3b82f6}
+  .role-card.c8{border-top:3px solid #14b8a6}
+  .role-card.rct{border-top:3px solid #f97316}
+
+  /* ---------- 提示框 ---------- */
+  .note,.warn,.info{
+    border-left:4px solid var(--accent);background:var(--accent-soft);
+    padding:13px 17px;border-radius:0 10px 10px 0;margin:16px 0;font-size:14.5px;
+  }
+  .warn{border-left-color:var(--amber);background:var(--amber-soft)}
+  .info{border-left-color:var(--blue);background:var(--blue-soft)}
+  .note b,.warn b,.info b{font-weight:700}
+  .note .t,.warn .t,.info .t{display:block;font-size:11.5px;letter-spacing:1px;text-transform:uppercase;margin-bottom:3px;opacity:.7}
+
+  /* ---------- 表格 ---------- */
+  .table-wrap{overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:12px;background:#fff}
+  table{width:100%;border-collapse:collapse;font-size:14px;min-width:600px}
+  th,td{padding:11px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+  th{background:#f8fafc;font-size:12.5px;letter-spacing:.3px;color:#475569;font-weight:700;white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  tbody tr:hover{background:#fbfdff}
+  td code{background:#f1f5f9;padding:1px 5px;border-radius:4px;color:#0f766e}
+  .mono{font-family:Consolas,"JetBrains Mono",monospace;font-size:13px}
+
+  /* ---------- 代码块 ---------- */
+  .code{
+    background:var(--code);border-radius:12px;overflow:hidden;margin:16px 0;
+    border:1px solid #1e293b;
+  }
+  .code .bar{
+    display:flex;align-items:center;gap:8px;
+    padding:9px 14px;background:#111c31;border-bottom:1px solid #1e293b;
+    color:#94a3b8;font-size:12px;font-family:Consolas,monospace;
+  }
+  .code .bar .dot{width:9px;height:9px;border-radius:50%;background:#ef4444;display:inline-block}
+  .code .bar .dot.y{background:#f59e0b}
+  .code .bar .dot.g{background:#22c55e}
+  .code .bar .path{margin-left:4px}
+  .code pre{
+    margin:0;padding:15px 18px;overflow-x:auto;
+    color:var(--code-ink);font-size:13px;line-height:1.68;
+  }
+  .code .c{color:#7c8aa3;font-style:italic}
+  .code .k{color:#f472b6}
+  .code .s{color:#86efac}
+  .code .n{color:#fbbf24}
+  .code .f{color:#7dd3fc}
+  .code .m{color:#c4b5fd}
+
+  /* ---------- 文件标签 ---------- */
+  .file-chip{
+    display:inline-flex;align-items:center;gap:6px;
+    background:#f1f5f9;border:1px solid #e2e8f0;border-radius:7px;
+    padding:3px 9px;font-family:Consolas,monospace;font-size:12.5px;color:#0f766e;
+    white-space:nowrap;
+  }
+  .file-chip .ln{color:#94a3b8;font-size:11px}
+
+  /* ---------- 图 ---------- */
+  .diagram{
+    background:#fff;border:1px solid var(--line);border-radius:14px;
+    padding:10px 8px;margin:18px 0;overflow-x:auto;box-shadow:var(--shadow);
+  }
+  .diagram svg{display:block;width:100%;min-width:720px;height:auto}
+  .figcap{font-size:12.5px;color:var(--muted);text-align:center;padding:8px 6px 2px}
+
+  /* ---------- 时间线 ---------- */
+  .timeline{position:relative;margin:22px 0 8px;padding-left:34px}
+  .timeline::before{
+    content:"";position:absolute;left:11px;top:8px;bottom:8px;width:2px;
+    background:linear-gradient(180deg,#14b8a6,#e2e7ee 70%,#e8590c);
+  }
+  .step{position:relative;margin:0 0 16px}
+  .step::before{
+    content:"";position:absolute;left:-29px;top:6px;width:13px;height:13px;border-radius:50%;
+    background:#fff;border:3px solid #14b8a6;box-shadow:0 0 0 3px #ecfdf5;
+  }
+  .step.retry::before{border-color:#e8590c;box-shadow:0 0 0 3px #fff7ed}
+  .step .st{font-weight:700;font-size:14.5px}
+  .step .sd{font-size:14px;color:var(--muted);margin-top:2px}
+  .step .sd code{background:#f1f5f9;padding:1px 5px;border-radius:4px;color:#0f766e}
+
+  /* ---------- 徽标 ---------- */
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0}
+  .chip{
+    display:inline-flex;align-items:center;
+    background:#f1f5f9;color:#334155;border:1px solid #e2e8f0;
+    border-radius:999px;padding:3px 10px;font-size:12px;font-family:Consolas,monospace;
+  }
+  .chip.teal{background:#ecfdf5;border-color:#b7f3e6;color:#0f766e}
+  .chip.amber{background:#fff7ed;border-color:#fed7aa;color:#c2410c}
+
+  /* ---------- 对比两栏 ---------- */
+  .compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:900px){.compare{grid-template-columns:1fr}}
+  .compare .card{margin:0}
+  .compare .card h4{margin-top:0}
+
+  /* ---------- 页脚 ---------- */
+  .footer{
+    margin-top:56px;padding-top:22px;border-top:1px solid var(--line);
+    color:#94a3b8;font-size:12.5px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  }
+
+  /* ---------- 响应式 ---------- */
+  @media(max-width:1000px){
+    .sidebar{position:static;width:100%;height:auto;padding:18px 20px}
+    .sidebar .tagline{margin-bottom:12px}
+    .nav{flex-direction:row;flex-wrap:wrap;gap:4px}
+    .nav a{padding:6px 9px;font-size:12px}
+    .nav .idx{display:none}
+    .sidebar .meta{display:none}
+    .main{margin-left:0;width:100%}
+    .content{padding:22px 18px 70px}
+    .hero{padding:28px 24px;border-radius:16px}
+    .hero h1{font-size:28px}
+    .stats{grid-template-columns:repeat(2,1fr)}
+  }
+  @media print{
+    .sidebar,#progress{display:none}
+    .main{margin-left:0;width:100%}
+    .content{max-width:none;padding:0}
+    .card,.diagram{box-shadow:none;break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div id="progress"></div>
+
+<div class="layout">
+  <!-- ================= 侧边栏 ================= -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">BH</div>
+      <h1>board_host</h1>
+    </div>
+    <div class="tagline">STM32F103C8T6 上的“协议感知”UART 升级中转器<br>PC → C8T6 → RCT6 Bootloader</div>
+    <nav class="nav">
+      <a href="#overview"><span class="idx">01</span><span>它到底是什么</span></a>
+      <a href="#why"><span class="idx">02</span><span>为什么需要它</span></a>
+      <a href="#hardware"><span class="idx">03</span><span>硬件、时钟与接线</span></a>
+      <a href="#protocol"><span class="idx">04</span><span>升级协议与帧格式</span></a>
+      <a href="#flow"><span class="idx">05</span><span>一次升级的完整时序</span></a>
+      <a href="#fsm"><span class="idx">06</span><span>七状态机</span></a>
+      <a href="#code"><span class="idx">07</span><span>代码逐文件讲解</span></a>
+      <a href="#numbers"><span class="idx">08</span><span>关键数字与设计取舍</span></a>
+      <a href="#clangd"><span class="idx">09</span><span>两个 .clangd 对比</span></a>
+      <a href="#screenshot"><span class="idx">10</span><span>截图是什么</span></a>
+      <a href="#git"><span class="idx">11</span><span>Git 仓库与 .gitignore</span></a>
+      <a href="#reading"><span class="idx">12</span><span>建议阅读顺序</span></a>
+    </nav>
+    <div class="meta">
+      <b>源码基线</b><br>board_host · main · f67031a<br><br>
+      <b>实测尺寸</b><br>Flash 7,544 B · RAM 13,108 B<br><br>
+      <b>报告生成</b><br>2026-12-01
+    </div>
+  </aside>
+
+  <!-- ================= 主内容 ================= -->
+  <main class="main">
+    <div class="content">
+
+      <!-- ========== Hero ========== -->
+      <header class="hero">
+        <div class="eyebrow">STM32F103C8T6 · 独立 CMake 工程 · 裸机</div>
+        <h1>board_host 项目详解</h1>
+        <p class="sub">
+          它是一台夹在 <b>PC</b> 和 <b>RCT6 Bootloader</b> 之间的
+          <b>“会解析协议、会缓存窗口、会算 CRC、会重试”</b> 的 UART 升级中转器。
+          它自己不升级自己，也不把字节原样透传——这是理解整个工程的关键。
+        </p>
+        <div class="stats">
+          <div class="stat"><div class="k">8 帧</div><div class="l">一个转发窗口</div></div>
+          <div class="stat"><div class="k">2 KB</div><div class="l">窗口缓存（8×256 B）</div></div>
+          <div class="stat"><div class="k">115200</div><div class="l">双串口 8N1</div></div>
+          <div class="stat"><div class="k">7 状态</div><div class="l">升级状态机</div></div>
+        </div>
+      </header>
+
+      <!-- ========== 01 定位 ========== -->
+      <section id="overview">
+        <div class="sec-head">
+          <div class="num">01</div>
+          <div><h2>它到底是什么</h2><div class="en">What this project is</div></div>
+        </div>
+
+        <div class="card">
+          <p>
+            用一句话说：<b>board_host 把“PC 发给 RCT6 Bootloader 的升级帧”接过来，按 8 帧一个窗口转发下去，
+            再把 RCT6 的 ACK 转回 PC，并在中间做 CRC32 预校验和超时重试。</b>
+          </p>
+          <p class="muted">
+            代码注释把这种形态称为“方案 B2”。PC 原先是直接对 RCT6 的 Bootloader 发升级帧；
+            现在中间多了一块 C8T6，PC 先把帧发给 C8T6，C8T6 再发给 RCT6。
+            对 PC 来说，C8T6 看起来像 Bootloader；对 RCT6 来说，C8T6 看起来像 PC。
+          </p>
+          <div class="diagram">
+            <svg viewBox="0 0 1040 380" role="img" aria-label="PC 通过 C8T6 连接 RCT6 的架构图">
+              <defs>
+                <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/>
+                </marker>
+                <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0,0 L10,5 L0,10 z" fill="#e8590c"/>
+                </marker>
+              </defs>
+
+              <!-- PC -->
+              <rect x="28" y="70" width="252" height="214" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+              <text x="154" y="106" text-anchor="middle" font-size="18" font-weight="700" fill="#1e3a8a">PC 上位机</text>
+              <text x="154" y="130" text-anchor="middle" font-size="12.5" fill="#475569">iap_host.py / 烧录工具</text>
+              <rect x="52" y="152" width="204" height="28" rx="7" fill="#dbeafe"/>
+              <text x="154" y="171" text-anchor="middle" font-size="12" fill="#1e40af">发 START / DATA / END</text>
+              <rect x="52" y="188" width="204" height="28" rx="7" fill="#dbeafe"/>
+              <text x="154" y="207" text-anchor="middle" font-size="12" fill="#1e40af">等 ACK、超时回退</text>
+              <rect x="52" y="224" width="204" height="28" rx="7" fill="#dbeafe"/>
+              <text x="154" y="243" text-anchor="middle" font-size="12" fill="#1e40af">整包 CRC32（zlib）</text>
+
+              <!-- C8T6 -->
+              <rect x="394" y="52" width="272" height="250" rx="18" fill="#ecfdf5" stroke="#5eead4" stroke-width="2"/>
+              <text x="530" y="88" text-anchor="middle" font-size="18" font-weight="700" fill="#065f46">STM32F103C8T6</text>
+              <text x="530" y="111" text-anchor="middle" font-size="13" fill="#0f766e" font-weight="600">board_host（本工程）</text>
+              <rect x="418" y="132" width="224" height="27" rx="7" fill="#ccfbf1"/>
+              <text x="530" y="150" text-anchor="middle" font-size="12" fill="#115e59">8 帧窗口 · 2 KB 缓存</text>
+              <rect x="418" y="166" width="224" height="27" rx="7" fill="#ccfbf1"/>
+              <text x="530" y="184" text-anchor="middle" font-size="12" fill="#115e59">边转发边算 CRC32</text>
+              <rect x="418" y="200" width="224" height="27" rx="7" fill="#ccfbf1"/>
+              <text x="530" y="218" text-anchor="middle" font-size="12" fill="#115e59">ACK 转发 · 部分重传</text>
+              <rect x="418" y="234" width="224" height="27" rx="7" fill="#ccfbf1"/>
+              <text x="530" y="252" text-anchor="middle" font-size="12" fill="#115e59">超时 PING · 背压</text>
+              <text x="530" y="286" text-anchor="middle" font-size="11.5" fill="#64748b">64 KB Flash / 20 KB RAM</text>
+
+              <!-- RCT6 -->
+              <rect x="776" y="70" width="236" height="214" rx="16" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+              <text x="894" y="106" text-anchor="middle" font-size="18" font-weight="700" fill="#9a3412">STM32F103RCT6</text>
+              <text x="894" y="130" text-anchor="middle" font-size="12.5" fill="#475569">Bootloader（被升级目标）</text>
+              <rect x="800" y="152" width="188" height="28" rx="7" fill="#ffedd5"/>
+              <text x="894" y="171" text-anchor="middle" font-size="12" fill="#9a3412">App 区 238 KB</text>
+              <rect x="800" y="188" width="188" height="28" rx="7" fill="#ffedd5"/>
+              <text x="894" y="207" text-anchor="middle" font-size="12" fill="#9a3412">写 Flash + Meta</text>
+              <rect x="800" y="224" width="188" height="28" rx="7" fill="#ffedd5"/>
+              <text x="894" y="243" text-anchor="middle" font-size="12" fill="#9a3412">校验后跳转 App</text>
+
+              <!-- 数据流 -->
+              <line x1="282" y1="150" x2="390" y2="150" stroke="#0f766e" stroke-width="3" marker-end="url(#ar)"/>
+              <text x="336" y="140" text-anchor="middle" font-size="11" fill="#0f766e">USART2</text>
+              <text x="336" y="176" text-anchor="middle" font-size="10.5" fill="#64748b">PA2/PA3</text>
+
+              <line x1="668" y1="150" x2="772" y2="150" stroke="#0f766e" stroke-width="3" marker-end="url(#ar)"/>
+              <text x="720" y="140" text-anchor="middle" font-size="11" fill="#0f766e">USART1</text>
+              <text x="720" y="176" text-anchor="middle" font-size="10.5" fill="#64748b">PA9/PA10</text>
+
+              <!-- ACK 回程 -->
+              <line x1="772" y1="276" x2="670" y2="276" stroke="#e8590c" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#ar2)"/>
+              <text x="721" y="300" text-anchor="middle" font-size="11" fill="#c2410c">ACK(status, next_seq)</text>
+              <line x1="392" y1="276" x2="284" y2="276" stroke="#e8590c" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#ar2)"/>
+              <text x="338" y="300" text-anchor="middle" font-size="11" fill="#c2410c">ACK</text>
+
+              <text x="530" y="344" text-anchor="middle" font-size="12" fill="#64748b">两个方向都使用同一套 <tspan font-family="Consolas,monospace" fill="#0f766e">AA 55 | CMD | LEN | PAYLOAD | CRC16</tspan> 帧</text>
+            </svg>
+            <div class="figcap">图 1 · 三个角色与两条串口链路。实线是升级数据下行，虚线是 ACK 上行。</div>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="role-card pc">
+            <div class="role">上游 Upstream</div>
+            <h4>PC / 镜像源</h4>
+            <p>读 app.bin，按 256 B 分帧，每 8 帧一个窗口，等 ACK；超时就 PING 或回退重发。</p>
+          </div>
+          <div class="role-card c8">
+            <div class="role">中转 Relay</div>
+            <h4>C8T6 / board_host</h4>
+            <p>解析帧、缓存一个窗口、边收边算 CRC32、转发、转 ACK、超时重试。它不写自己的 Flash。</p>
+          </div>
+          <div class="role-card rct">
+            <div class="role">下游 Target</div>
+            <h4>RCT6 / Bootloader</h4>
+            <p>接收同一套帧，擦写 App 区（0x08004000 起，238 KB），最后写 Meta 并跳转 App。</p>
+          </div>
+        </div>
+
+        <div class="note">
+          <span class="t">一句话记忆</span>
+          <b>PC 是“发货方”，RCT6 是“收货方”，C8T6 是“会验货、会催单、会退货重发的中转仓”。</b>
+          它只存一个 8 帧的小窗口，不存 238 KB 整包。
+        </div>
+
+        <h3>它不是什么</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>容易误解为</th><th>实际是什么</th><th>代码依据</th></tr></thead>
+            <tbody>
+              <tr><td>C8T6 自己的 Bootloader</td><td>它不擦写 C8T6 的 Flash，也不会“升级自己”；它只是转发</td><td>整个工程没有 Flash 擦写代码，只有 UART 收发与状态机</td></tr>
+              <tr><td>普通串口透传 / 波特率桥</td><td>它会解析 CMD/LEN/PAYLOAD/CRC16，检查 seq，缓存窗口，并在 END 前独立核对 CRC32</td><td><span class="file-chip">host_core.c</span> 的 <code>HandleData</code> / <code>HandleEnd</code></td></tr>
+              <tr><td>FreeRTOS 工程</td><td>裸机超级循环：<code>HostCore_Task()</code> + <code>HAL_Delay(1)</code>，没有任务/队列/信号量</td><td><span class="file-chip">main.c</span> 主循环</td></tr>
+              <tr><td>把 app.bin 存在 C8T6 里再慢慢发</td><td>只缓存一个 8 帧窗口（2 KB），靠 ACK 形成背压，边收边转发</td><td><span class="file-chip">host.h</span> 的 <code>HOST_WINDOW</code> 与 <code>HostChunk s_window[8]</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>产物与构建</h3>
+        <p>构建完成后，<span class="file-chip">build/</span> 下会得到：</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>文件</th><th>用途</th><th>实测大小</th></tr></thead>
+            <tbody>
+              <tr><td><code>board_host.elf</code></td><td>带调试符号的 ELF，给调试器/OpenOCD/GDB 用</td><td>约 905 KB（大部分是 <code>-g3</code> 调试信息）</td></tr>
+              <tr><td><code>board_host.bin</code></td><td>真正烧进 C8T6 Flash 的裸二进制</td><td><b>7,544 B</b></td></tr>
+              <tr><td><code>board_host.hex</code></td><td>Intel HEX，同样用于烧录</td><td>约 21 KB（文本格式膨胀）</td></tr>
+              <tr><td><code>board_host.map</code></td><td>链接映射，查符号地址/内存占用</td><td>约 398 KB</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">在 board_host/ 下构建</span></div>
+          <pre><code><span class="c"># 配置（Ninja + arm-none-eabi + MinSizeRel）</span>
+cmake --preset BoardHost
+
+<span class="c"># 编译，产物在 build/</span>
+cmake --build --preset BoardHost
+
+<span class="c"># 烧录示例（按你的调试器/工具改）</span>
+openocd -f interface/stlink.cfg -f target/stm32f1x.cfg `
+  -c <span class="s">"program build/board_host.elf verify reset exit"</span></code></pre>
+        </div>
+        <div class="info">
+          <span class="t">别被 ELF 大小吓到</span>
+          <code>board_host.elf</code> 有 900 多 KB，是因为工具链固定加了 <code>-g3</code>，调试信息也被链接进去了；
+          真正占 Flash 的是 <code>.bin</code> 的 <b>7,544 B</b>。用 <code>arm-none-eabi-size board_host</code> 看到的
+          <code>text + data = 7,544</code> 才是 Flash 占用，<code>bss = 13,108</code> 是运行时 RAM。
+        </div>
+      </section>
+
+      <!-- ========== 02 为什么 ========== -->
+      <section id="why">
+        <div class="sec-head">
+          <div class="num">02</div>
+          <div><h2>为什么需要这块 C8T6</h2><div class="en">Why a relay board</div></div>
+        </div>
+
+        <div class="card">
+          <p>从代码和注释能确认的动机有三条，都是“工程约束”而不是“为了好玩加一层”：</p>
+          <div class="grid-3">
+            <div class="role-card c8">
+              <div class="role">约束 1</div>
+              <h4>装不下整包</h4>
+              <p>C8T6 只有 64 KB Flash / 20 KB RAM，RCT6 的 App 最大 238 KB。C8T6 不可能先收完再发，只能“收一个窗口、转一个窗口”。</p>
+            </div>
+            <div class="role-card c8">
+              <div class="role">约束 2</div>
+              <h4>PC 不能无限发</h4>
+              <p>如果裸透传，PC 按自己的速度猛发，C8T6 的 2 KB 窗口和 UART 都会溢出。必须让 C8T6 用 ACK 把背压传回 PC。</p>
+            </div>
+            <div class="role-card c8">
+              <div class="role">约束 3</div>
+              <h4>ACK 必须回传</h4>
+              <p>RCT6 的 ACK 里带 <code>next_seq</code>，PC 靠它决定“继续下一窗”还是“从中间回退”。C8T6 必须把这层语义转回去，不能吞掉。</p>
+            </div>
+          </div>
+          <p class="muted small" style="margin-top:14px">
+            至于为什么硬件上不把 PC 直接接到 RCT6，代码里没有写原因（可能由板卡结构/接口位置决定）。本报告只解释代码能证明的部分。
+          </p>
+        </div>
+
+        <h3>“协议感知”与“裸透传”的区别</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>能力</th><th>裸透传</th><th>board_host（协议感知）</th></tr></thead>
+            <tbody>
+              <tr><td>看得懂帧边界</td><td>只按字节搬运，不知道一帧从哪开始</td><td>解析 <code>AA 55 | CMD | LEN | PAYLOAD | CRC16</code></td></tr>
+              <tr><td>流量控制</td><td>无，发送方越快越容易丢</td><td>8 帧一窗，RCT6 ACK 后才 ACK PC，形成背压</td></tr>
+              <tr><td>坏帧处理</td><td>原样转发，目标自己丢</td><td>CRC16 错帧直接丢，发送方超时重传</td></tr>
+              <tr><td>整包校验</td><td>没有</td><td>边转发边算 CRC32，END 到达时先本地核对，坏镜像不往下传</td></tr>
+              <tr><td>丢帧恢复</td><td>没有</td><td>ACK 带 <code>next_seq</code>，可从窗口中间重发；超时发 PING 查询</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note">
+          <span class="t">关键设计</span>
+          C8T6 不保存整包，所以它必须“边收边算 CRC32”。<code>HostCrc32Update()</code> 在每收到一帧 DATA 时更新，
+          END 到达时用 <code>HostCrc32Finish()</code> 和 PC 给的 CRC 比较。这样只用 4 字节状态就完成了整包校验。
+        </div>
+      </section>
+
+      <!-- ========== 03 硬件 ========== -->
+      <section id="hardware">
+        <div class="sec-head">
+          <div class="num">03</div>
+          <div><h2>硬件、时钟与接线</h2><div class="en">Hardware &amp; clocks</div></div>
+        </div>
+
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>项目</th><th>配置</th><th>代码位置</th></tr></thead>
+              <tbody>
+                <tr><td>MCU</td><td>STM32F103C8T6，Cortex-M3，64 KB Flash / 20 KB RAM</td><td><span class="file-chip">linker/STM32F103C8_HOST.ld <span class="ln">L62-L66</span></span></td></tr>
+                <tr><td>系统时钟</td><td>HSE 8 MHz → PLL ×9 → 72 MHz；AHB 72 MHz；APB1 36 MHz；APB2 72 MHz；Flash 等待 2</td><td><span class="file-chip">main.c <span class="ln">L78-L104</span></span></td></tr>
+                <tr><td>上游串口</td><td>USART2，PA2(TX)/PA3(RX)，115200 8N1，挂 APB1（36 MHz）</td><td><span class="file-chip">port_uart.c <span class="ln">L141-L185</span></span></td></tr>
+                <tr><td>下游串口</td><td>USART1，PA9(TX)/PA10(RX)，115200 8N1，挂 APB2（72 MHz）</td><td><span class="file-chip">port_uart.c <span class="ln">L141-L185</span></span></td></tr>
+                <tr><td>中断优先级</td><td>USART1/2 都是抢占优先级 1；SysTick 是 15（最低）</td><td><span class="file-chip">port_uart.c <span class="ln">L207-L210</span></span></td></tr>
+                <tr><td>接收方式</td><td>每字节中断，只入 4 KB 环形缓冲；解析/CRC/转发都在主循环</td><td><span class="file-chip">port_uart.c <span class="ln">L89-L101</span></span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="warn">
+            <span class="t">接线方向别接反</span>
+            PC 的 TX 要接 C8T6 的 <b>PA3（USART2_RX）</b>，PC 的 RX 接 <b>PA2（USART2_TX）</b>；
+            C8T6 的 <b>PA9（USART1_TX）</b> 接 RCT6 的 RX，<b>PA10（USART1_RX）</b> 接 RCT6 的 TX。
+            两边都要共地，都是 3.3 V TTL 电平；如果 PC 用 RS-232 电平，需要 MAX3232 之类的电平转换。
+          </div>
+        </div>
+
+        <h3>为什么 USART2 在 APB1、USART1 在 APB2</h3>
+        <p>
+          STM32F103 的 USART1 是高速外设，挂在 APB2（72 MHz）；USART2/3 挂在 APB1（36 MHz）。
+          HAL 的 <code>HAL_UART_Init()</code> 会根据 <code>HAL_RCC_GetPCLK1Freq()</code> / <code>GetPCLK2Freq()</code>
+          自动计算 BRR，所以两个串口都写 115200，实际分频值不同，但波特率一致。时钟配置必须和 Bootloader 一致，
+          否则 115200 会有偏差。
+        </p>
+
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">main.c · SystemClock_Config()</span></div>
+          <pre><code>osc.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+osc.HSEState   = RCC_HSE_ON;
+osc.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+osc.PLL.PLLMUL    = RCC_PLL_MUL9;      <span class="c">// 8 MHz × 9 = 72 MHz</span>
+
+clk.APB1CLKDivider = RCC_HCLK_DIV2;    <span class="c">// 36 MHz，USART2 用</span>
+clk.APB2CLKDivider = RCC_HCLK_DIV1;    <span class="c">// 72 MHz，USART1 用</span>
+HAL_RCC_ClockConfig(&amp;clk, FLASH_LATENCY_2);</code></pre>
+        </div>
+      </section>
+
+      <!-- ========== 04 协议 ========== -->
+      <section id="protocol">
+        <div class="sec-head">
+          <div class="num">04</div>
+          <div><h2>升级协议与帧格式</h2><div class="en">Protocol &amp; frame layout</div></div>
+        </div>
+
+        <p>
+          这套协议和 <span class="file-chip">bootloader/Inc/boot.h</span>、<span class="file-chip">bootloader/tools/iap_host.py</span>
+          完全一致。C8T6 只是“照抄”协议，不重新定义，否则 RCT6 会拒绝。
+        </p>
+
+        <div class="diagram">
+          <svg viewBox="0 0 1040 220" role="img" aria-label="UART 帧格式">
+            <defs>
+              <marker id="br" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/>
+              </marker>
+            </defs>
+            <text x="20" y="30" font-size="13" fill="#64748b">UART 线上字节流（小端）</text>
+
+            <rect x="20" y="62" width="56" height="58" rx="5" fill="#0f172a"/>
+            <text x="48" y="97" text-anchor="middle" font-size="15" font-family="Consolas,monospace" fill="#5eead4">AA</text>
+            <rect x="76" y="62" width="56" height="58" rx="5" fill="#0f172a"/>
+            <text x="104" y="97" text-anchor="middle" font-size="15" font-family="Consolas,monospace" fill="#5eead4">55</text>
+            <rect x="132" y="62" width="86" height="58" rx="5" fill="#1e293b"/>
+            <text x="175" y="97" text-anchor="middle" font-size="14" font-family="Consolas,monospace" fill="#e2e8f0">CMD</text>
+            <rect x="218" y="62" width="120" height="58" rx="5" fill="#1e293b"/>
+            <text x="278" y="97" text-anchor="middle" font-size="13" font-family="Consolas,monospace" fill="#e2e8f0">LEN (2B)</text>
+            <rect x="338" y="62" width="500" height="58" rx="5" fill="#134e4a"/>
+            <text x="588" y="97" text-anchor="middle" font-size="14" font-family="Consolas,monospace" fill="#99f6e4">PAYLOAD（0 ~ 260 B）</text>
+            <rect x="838" y="62" width="120" height="58" rx="5" fill="#7c2d12"/>
+            <text x="898" y="97" text-anchor="middle" font-size="13" font-family="Consolas,monospace" fill="#fed7aa">CRC16 (2B)</text>
+
+            <line x1="132" y1="42" x2="958" y2="42" stroke="#0f766e" stroke-width="1.5" marker-end="url(#br)"/>
+            <text x="545" y="35" text-anchor="middle" font-size="12" fill="#0f766e">CRC16 覆盖 CMD + LEN + PAYLOAD，不覆盖 AA 55</text>
+
+            <text x="20" y="150" font-size="12.5" fill="#475569">总长度 = LEN + 7 字节（2 字节帧头 + 1 CMD + 2 LEN + 2 CRC16）</text>
+            <text x="20" y="174" font-size="12.5" fill="#475569">CRC16 = CCITT-FALSE：poly=0x1021，init=0xFFFF，不反射、不取反</text>
+            <text x="20" y="198" font-size="12.5" fill="#475569">CRC32 = 标准 zlib：poly=0xEDB88320，init=0xFFFFFFFF，最后按位取反</text>
+          </svg>
+          <div class="figcap">图 2 · 帧格式。所有多字节字段都是小端序（低字节在前）。</div>
+        </div>
+
+        <h3>命令字与 payload</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>命令</th><th>值</th><th>payload</th><th>方向</th><th>含义</th></tr></thead>
+            <tbody>
+              <tr><td><code>START</code></td><td>0x01</td><td><code>app_len</code>（4 B，LE）</td><td>PC → C8T6 → RCT6</td><td>声明本次 App 总长度，RCT6 据此擦除 App 区</td></tr>
+              <tr><td><code>DATA</code></td><td>0x02</td><td><code>seq</code>（2 B，LE）+ 数据（≤256 B）</td><td>PC → C8T6 → RCT6</td><td>一帧固件数据；seq 从 0 连续递增</td></tr>
+              <tr><td><code>END</code></td><td>0x03</td><td><code>app_crc32</code>（4 B，LE）</td><td>PC → C8T6 → RCT6</td><td>传输结束，RCT6 做整包 CRC32 校验并写 Meta</td></tr>
+              <tr><td><code>ABORT</code></td><td>0x04</td><td>无</td><td>PC → C8T6 → RCT6</td><td>放弃本次升级</td></tr>
+              <tr><td><code>PING</code></td><td>0x05</td><td>无</td><td>PC → C8T6 → RCT6</td><td>查询目标当前期望的 <code>next_seq</code>，用于丢帧后回退</td></tr>
+              <tr><td><code>ACK</code></td><td>0x81</td><td><code>status</code>（1 B）+ <code>next_seq</code>（2 B，LE）</td><td>RCT6 → C8T6 → PC</td><td>确认/拒绝，并告诉发送方下一个期望的 seq</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>状态码</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>状态</th><th>值</th><th>含义 / 发送方应该怎么做</th></tr></thead>
+            <tbody>
+              <tr><td><code>HOST_OK</code></td><td>0</td><td>成功。若 <code>next_seq</code> 等于窗口末尾，说明整窗确认；若在中间，说明只确认了前半部分</td></tr>
+              <tr><td><code>HOST_ERR_CRC</code></td><td>1</td><td>帧 CRC16 错（预留给传输层；当前解析器直接丢帧）</td></tr>
+              <tr><td><code>HOST_ERR_SEQ</code></td><td>2</td><td>序号不连续，按 ACK 里的 <code>next_seq</code> 回退重传</td></tr>
+              <tr><td><code>HOST_ERR_FLASH</code></td><td>3</td><td>目标擦除/写入/Meta 失败</td></tr>
+              <tr><td><code>HOST_ERR_LEN</code></td><td>4</td><td>长度非法或超过 App 区上限</td></tr>
+              <tr><td><code>HOST_ERR_STATE</code></td><td>5</td><td>当前状态不接受该命令（例如没 START 就发 DATA）</td></tr>
+              <tr><td><code>HOST_ERR_VERIFY</code></td><td>6</td><td>整包 CRC32 或 App 向量校验失败</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note">
+          <span class="t">为什么 START 只带长度、END 才带 CRC32</span>
+          Bootloader 那边要同时兼容 CAN：经典 CAN 一帧只有 8 字节，START 里再塞 4 字节 CRC 就放不下 seq/数据了。
+          统一成“START 声明长度、END 声明 CRC32”后，UART 和 CAN 可以共用同一套状态机和上位机流程。
+        </div>
+      </section>
+
+      <!-- ========== 05 时序 ========== -->
+      <section id="flow">
+        <div class="sec-head">
+          <div class="num">05</div>
+          <div><h2>一次升级的完整时序</h2><div class="en">End-to-end sequence</div></div>
+        </div>
+
+        <p>下面以 UART 为例。PC 的 <code>iap_host.py</code> 每次发 8 帧（最后一窗可能不足 8 帧），然后等 ACK。</p>
+
+        <div class="timeline">
+          <div class="step">
+            <div class="st">1 · PC 发 START(len)</div>
+            <div class="sd">C8T6 检查 <code>len</code> 在 1 ~ 238 KB 之间，把 START 转发给 RCT6，进入 <code>WAIT_START_ACK</code>。</div>
+          </div>
+          <div class="step">
+            <div class="st">2 · RCT6 回 ACK(OK, 0)</div>
+            <div class="sd">C8T6 收到后回 ACK(OK, 0) 给 PC，进入 <code>COLLECT</code>，开始收第一个窗口。</div>
+          </div>
+          <div class="step">
+            <div class="st">3 · PC 连续发 8 帧 DATA（seq 0~7，每帧 256 B）</div>
+            <div class="sd">C8T6 逐帧检查 seq、拷贝进 <code>s_window[8]</code>，同时更新 CRC32。此时还不往下游发。</div>
+          </div>
+          <div class="step">
+            <div class="st">4 · 窗口满了（或最后一帧不足 256 B / 空闲 20 ms）</div>
+            <div class="sd">C8T6 把 8 帧一次性转发给 RCT6，进入 <code>WAIT_DATA_ACK</code>，并记录发送时间。</div>
+          </div>
+          <div class="step">
+            <div class="st">5 · RCT6 回 ACK(OK, 8)</div>
+            <div class="sd">C8T6 判断 <code>next_seq == 窗口末尾</code>，说明整窗收到；回 ACK(OK, 8) 给 PC，清空窗口，回到 <code>COLLECT</code>。</div>
+          </div>
+          <div class="step retry">
+            <div class="st">5a · 如果 RCT6 只确认到中间，例如 ACK(OK, 5)</div>
+            <div class="sd">C8T6 从 <code>s_window[5]</code> 开始重发，不 ACK PC；PC 继续等，直到整窗确认。</div>
+          </div>
+          <div class="step retry">
+            <div class="st">5b · 如果 500 ms 没等到 ACK</div>
+            <div class="sd">C8T6 发 PING 给 RCT6，问“你现在期望哪个 seq”；ACK 回来后从该 seq 重发。最多重试 1 次，总耗时控制在 1 s 内，小于 PC 的 2 s 超时。</div>
+          </div>
+          <div class="step">
+            <div class="st">6 · 重复 3~5，直到发完 238 KB（约 119 个窗口）</div>
+            <div class="sd">238 KB ÷ 256 B = 952 帧；952 ÷ 8 = 119 个窗口。</div>
+          </div>
+          <div class="step">
+            <div class="st">7 · PC 发 END(crc32)</div>
+            <div class="sd">C8T6 先用自己的增量 CRC32 核对。若不一致，回 NACK(VERIFY)，进入 <code>ERROR</code>，<b>不把坏 END 转发给 RCT6</b>。</div>
+          </div>
+          <div class="step">
+            <div class="st">8 · CRC 一致，END 转发给 RCT6</div>
+            <div class="sd">RCT6 做最终校验、写 Meta、准备跳转 App；成功后回 ACK(OK)。</div>
+          </div>
+          <div class="step">
+            <div class="st">9 · C8T6 回 ACK(OK) 给 PC</div>
+            <div class="sd">进入 <code>DONE</code>。PC 打印“升级成功”。</div>
+          </div>
+        </div>
+
+        <div class="warn">
+          <span class="t">END 超时为什么不“假装成功”</span>
+          END 发下去后 RCT6 可能已经跳转 App，ACK 可能来不及回来。<code>HostCore_Task()</code> 在
+          <code>WAIT_END_ACK</code> 等 6 s，超时后仍然回 <code>HOST_ERR_STATE</code> 给 PC，而不是回 OK。
+          代码注释明确说：不能假装成功，否则 PC 会以为升级完成。
+        </div>
+      </section>
+
+      <!-- ========== 06 状态机 ========== -->
+      <section id="fsm">
+        <div class="sec-head">
+          <div class="num">06</div>
+          <div><h2>七状态机</h2><div class="en">The state machine</div></div>
+        </div>
+
+        <div class="diagram">
+          <svg viewBox="0 0 1040 450" role="img" aria-label="board_host 状态机">
+            <defs>
+              <marker id="sr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="#0f766e"/>
+              </marker>
+              <marker id="sr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+              </marker>
+            </defs>
+
+            <!-- 状态框 -->
+            <g font-size="12.5" font-family="Consolas,monospace">
+              <rect x="24" y="170" width="132" height="62" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6"/>
+              <text x="90" y="197" text-anchor="middle" font-size="13" font-weight="700" fill="#334155">IDLE</text>
+              <text x="90" y="216" text-anchor="middle" font-size="10.5" fill="#64748b">等 START</text>
+
+              <rect x="198" y="170" width="164" height="62" rx="12" fill="#eff6ff" stroke="#60a5fa" stroke-width="1.6"/>
+              <text x="280" y="197" text-anchor="middle" font-size="12" font-weight="700" fill="#1e40af">WAIT_START_ACK</text>
+              <text x="280" y="216" text-anchor="middle" font-size="10.5" fill="#64748b">等目标接受 START</text>
+
+              <rect x="404" y="170" width="138" height="62" rx="12" fill="#ecfdf5" stroke="#2dd4bf" stroke-width="1.8"/>
+              <text x="473" y="197" text-anchor="middle" font-size="12.5" font-weight="700" fill="#065f46">COLLECT</text>
+              <text x="473" y="216" text-anchor="middle" font-size="10.5" fill="#64748b">收 PC 的一个窗口</text>
+
+              <rect x="586" y="170" width="178" height="62" rx="12" fill="#fff7ed" stroke="#fb923c" stroke-width="1.8"/>
+              <text x="675" y="197" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">WAIT_DATA_ACK</text>
+              <text x="675" y="216" text-anchor="middle" font-size="10.5" fill="#64748b">等目标确认这个窗口</text>
+
+              <rect x="802" y="170" width="160" height="62" rx="12" fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.6"/>
+              <text x="882" y="197" text-anchor="middle" font-size="12" font-weight="700" fill="#5b21b6">WAIT_END_ACK</text>
+              <text x="882" y="216" text-anchor="middle" font-size="10.5" fill="#64748b">等最终验收</text>
+
+              <rect x="810" y="318" width="142" height="58" rx="12" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.8"/>
+              <text x="881" y="344" text-anchor="middle" font-size="13" font-weight="700" fill="#166534">DONE</text>
+              <text x="881" y="362" text-anchor="middle" font-size="10.5" fill="#64748b">升级完成</text>
+
+              <rect x="404" y="330" width="138" height="58" rx="12" fill="#fef2f2" stroke="#f87171" stroke-width="1.8"/>
+              <text x="473" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">ERROR</text>
+              <text x="473" y="374" text-anchor="middle" font-size="10.5" fill="#64748b">等新 START</text>
+            </g>
+
+            <!-- 转换箭头 -->
+            <g stroke="#0f766e" stroke-width="2" fill="none">
+              <line x1="156" y1="201" x2="192" y2="201" marker-end="url(#sr)"/>
+              <line x1="362" y1="201" x2="398" y2="201" marker-end="url(#sr)"/>
+              <line x1="542" y1="201" x2="580" y2="201" marker-end="url(#sr)"/>
+              <line x1="764" y1="201" x2="796" y2="201" marker-end="url(#sr)"/>
+              <line x1="882" y1="232" x2="882" y2="312" marker-end="url(#sr)"/>
+            </g>
+            <g font-size="10.5" fill="#0f766e">
+              <text x="174" y="190" text-anchor="middle">START</text>
+              <text x="380" y="190" text-anchor="middle">ACK OK</text>
+              <text x="561" y="190" text-anchor="middle">满窗/短帧</text>
+              <text x="780" y="190" text-anchor="middle">END</text>
+              <text x="893" y="278" font-size="10.5">ACK OK</text>
+            </g>
+
+            <!-- 整窗 ACK 回到 COLLECT -->
+            <path d="M 620 170 C 600 118, 540 118, 510 166" stroke="#0f766e" stroke-width="2" fill="none" marker-end="url(#sr)"/>
+            <text x="566" y="107" text-anchor="middle" font-size="10.5" fill="#0f766e">整窗 ACK(OK, window_end)</text>
+
+            <!-- 部分 ACK 自环 -->
+            <path d="M 640 232 C 616 286, 726 286, 704 232" stroke="#e8590c" stroke-width="2" fill="none" marker-end="url(#sr)"/>
+            <text x="672" y="306" text-anchor="middle" font-size="10.5" fill="#c2410c">部分 ACK → 从 next_seq 重发</text>
+
+            <!-- 错误到 ERROR -->
+            <g stroke="#dc2626" stroke-width="1.8" fill="none" stroke-dasharray="6 4">
+              <line x1="473" y1="232" x2="473" y2="324" marker-end="url(#sr2)"/>
+              <path d="M 675 232 C 675 286, 560 300, 540 338" marker-end="url(#sr2)"/>
+            </g>
+            <text x="492" y="292" font-size="10.5" fill="#991b1b">CRC 错 / 长度错 / 状态错</text>
+            <text x="612" y="336" font-size="10.5" fill="#991b1b">超时/重试耗尽</text>
+
+            <!-- ERROR 回 IDLE -->
+            <path d="M 404 359 C 260 359, 90 300, 90 238" stroke="#64748b" stroke-width="1.8" fill="none" stroke-dasharray="6 4" marker-end="url(#sr)"/>
+            <text x="222" y="386" text-anchor="middle" font-size="10.5" fill="#64748b">新的 START 重新开一次会话</text>
+          </svg>
+          <div class="figcap">图 3 · 七个状态。绿色是正常路径，橙色是窗口内回退，红色是错误路径。</div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>状态</th><th>在等什么</th><th>收到什么会迁移</th><th>关键代码</th></tr></thead>
+            <tbody>
+              <tr><td><code>HOST_ST_IDLE</code></td><td>PC 的 START</td><td>START 合法 → <code>WAIT_START_ACK</code></td><td><span class="file-chip">host_core.c <span class="ln">L201-L248</span></span></td></tr>
+              <tr><td><code>HOST_ST_WAIT_START_ACK</code></td><td>RCT6 对 START 的 ACK</td><td>ACK OK 或 ERR_STATE → <code>COLLECT</code>，并 ACK PC</td><td><span class="file-chip">host_core.c <span class="ln">L416-L431</span></span></td></tr>
+              <tr><td><code>HOST_ST_COLLECT</code></td><td>PC 的 DATA 帧，凑一个窗口</td><td>满 8 帧 / 短帧 / 20 ms 空闲 → <code>WAIT_DATA_ACK</code>；END → <code>WAIT_END_ACK</code></td><td><span class="file-chip">host_core.c <span class="ln">L250-L355</span></span></td></tr>
+              <tr><td><code>HOST_ST_WAIT_DATA_ACK</code></td><td>RCT6 对窗口的 ACK</td><td>整窗确认 → <code>COLLECT</code>；部分确认 → 重发；超时 → PING / ERROR</td><td><span class="file-chip">host_core.c <span class="ln">L433-L455</span></span></td></tr>
+              <tr><td><code>HOST_ST_WAIT_END_ACK</code></td><td>RCT6 对 END 的最终 ACK</td><td>ACK OK → <code>DONE</code>；否则 / 超时 → <code>ERROR</code></td><td><span class="file-chip">host_core.c <span class="ln">L457-L468</span></span></td></tr>
+              <tr><td><code>HOST_ST_DONE</code></td><td>新的 START（重新升级）</td><td>START → 重新开始</td><td><span class="file-chip">host_core.c <span class="ln">L229-L248</span></span></td></tr>
+              <tr><td><code>HOST_ST_ERROR</code></td><td>新的 START（重新升级）</td><td>START → 重新开始；ABORT → IDLE</td><td><span class="file-chip">host_core.c <span class="ln">L388-L397</span></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note">
+          <span class="t">为什么 START 的 ERR_STATE 也当成功</span>
+          RCT6 可能已经进入接收态，但上一个 START 的 ACK 在线上丢了。此时再发 START，RCT6 会回
+          <code>ERR_STATE</code>（“我已经在收了”）。对 C8T6 来说，这和“START 成功”效果一样，所以
+          <code>WAIT_START_ACK</code> 里把 <code>OK</code> 和 <code>ERR_STATE</code> 都当作可继续。这是幂等处理。
+        </div>
+      </section>
+
+      <!-- ========== 07 代码 ========== -->
+      <section id="code">
+        <div class="sec-head">
+          <div class="num">07</div>
+          <div><h2>代码逐文件讲解</h2><div class="en">File-by-file walkthrough</div></div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>文件</th><th>层级</th><th>职责</th><th>你该记住的点</th></tr></thead>
+            <tbody>
+              <tr><td><code>CMakeLists.txt</code></td><td>构建</td><td>源文件、头文件路径、宏、链接脚本、bin/hex、clangd 数据库</td><td><code>HAL_ROOT</code> 指向 <code>../shared</code>；<code>host_clangd</code> 复制数据库</td></tr>
+              <tr><td><code>CMakePresets.json</code></td><td>构建</td><td>定义 <code>BoardHost</code> 预设，Ninja + MinSizeRel</td><td>截图里的 “C8T6 Board Host” 就来自这里的 <code>displayName</code></td></tr>
+              <tr><td><code>cmake/arm-none-eabi.cmake</code></td><td>构建</td><td>交叉编译器、Cortex-M3 标志、链接参数</td><td><code>-Os -g3 -ffunction-sections</code>，链接 <code>--gc-sections</code></td></tr>
+              <tr><td><code>linker/STM32F103C8_HOST.ld</code></td><td>链接</td><td>64 KB Flash / 20 KB RAM 的段布局</td><td>向量表必须在 0x08000000；栈顶 <code>_estack</code></td></tr>
+              <tr><td><code>Inc/host.h</code></td><td>协议层</td><td>协议常量、窗口大小、超时、帧/块结构、状态枚举</td><td>整个工程的“参数总表”</td></tr>
+              <tr><td><code>Inc/host_proto.h</code> / <code>Src/host_proto.c</code></td><td>协议层</td><td>CRC16/CRC32、帧编码、逐字节解析器</td><td>不依赖 HAL，可在 PC 上单测</td></tr>
+              <tr><td><code>Inc/host_port.h</code> / <code>Src/port_uart.c</code></td><td>传输层</td><td>双 UART、环形缓冲、中断收字节、阻塞发帧</td><td>中断只入环，解析在主循环</td></tr>
+              <tr><td><code>Src/host_core.c</code></td><td>状态机</td><td>窗口缓存、ACK 转发、重发、CRC 校验、超时</td><td>本工程最核心的文件</td></tr>
+              <tr><td><code>Src/main.c</code></td><td>入口</td><td>HAL 初始化、72 MHz 时钟、超级循环</td><td>裸机，没有 FreeRTOS</td></tr>
+              <tr><td><code>Inc/stm32f1xx_hal_conf.h</code></td><td>HAL</td><td>选择启用的 HAL 模块、HSE 8 MHz 等</td><td>文件里有重复宏，但都是同值，无害</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 7.1 CMakeLists -->
+        <h3>7.1 CMakeLists.txt：把工程“拼”起来</h3>
+        <p>它做五件事：定工具链、列源文件、加头文件路径、加宏、链接后生成 bin/hex。几个关键段落：</p>
+
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">CMakeLists.txt · L23-L30</span></div>
+          <pre><code><span class="k">set</span>(HAL_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../shared/third_party/stm32cube_f1)
+
+<span class="c"># 供 clangd 索引：把 build/compile_commands.json 复制到工程根目录</span>
+<span class="f">add_custom_target</span>(host_clangd ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_BINARY_DIR}/compile_commands.json
+            ${CMAKE_SOURCE_DIR}/compile_commands.json
+    COMMENT <span class="s">"Copy compile_commands.json for clangd"</span>)</code></pre>
+        </div>
+        <p class="small muted">
+          <code>HAL_ROOT</code> 是相对路径，指向父目录的 <code>shared/third_party/stm32cube_f1</code>。
+          这是 board_host 不能单独 clone 的原因之一（见第 11 节）。
+          <code>host_clangd</code> 是 <code>ALL</code> 目标，每次构建都会跑，但 <code>copy_if_different</code> 保证内容没变时不改时间戳。
+        </p>
+
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">CMakeLists.txt · L32-L65</span></div>
+          <pre><code><span class="k">set</span>(HOST_SRC
+    Src/main.c
+    Src/host_proto.c
+    Src/host_core.c
+    Src/port_uart.c
+    ../shared/system_stm32f1xx.c
+    ../shared/startup_stm32f103xe.s
+    ${HAL_ROOT}/STM32F1xx_HAL_Driver/Src/stm32f1xx_hal.c
+    <span class="c">// ... 另外 9 个 HAL 模块：cortex/gpio/rcc/flash/pwr/uart/dma ...</span>
+)
+
+<span class="f">add_executable</span>(board_host ${HOST_SRC})
+
+<span class="f">target_compile_definitions</span>(board_host PRIVATE
+    STM32F103xE
+    USE_HAL_DRIVER
+)</code></pre>
+        </div>
+        <div class="warn">
+          <span class="t">这里有个“型号不匹配”的细节</span>
+          C8T6 是 <b>中容量（xB）</b>，但工程用了高容量 XE 的启动文件 <code>startup_stm32f103xe.s</code>，
+          并定义了 <code>STM32F103xE</code>。代码注释已经说明：<b>能跑，但会多占一点 Flash</b>。
+          正式产品建议换成 <code>startup_stm32f103xb.s</code>，并把宏改成 <code>STM32F103xB</code>。
+          这不会影响当前功能，因为用到的外设（GPIO/USART/RCC/FLASH）在两者上都存在。
+        </div>
+
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">CMakeLists.txt · L67-L79</span></div>
+          <pre><code><span class="f">target_link_options</span>(board_host PRIVATE
+    -T ${CMAKE_CURRENT_SOURCE_DIR}/linker/STM32F103C8_HOST.ld
+    -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/board_host.map
+)
+
+<span class="f">add_custom_command</span>(TARGET board_host POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary $&lt;TARGET_FILE:board_host&gt;
+            ${CMAKE_CURRENT_BINARY_DIR}/board_host.bin
+    COMMAND ${CMAKE_OBJCOPY} -O ihex  $&lt;TARGET_FILE:board_host&gt;
+            ${CMAKE_CURRENT_BINARY_DIR}/board_host.hex
+)</code></pre>
+        </div>
+        <p class="small muted">
+          <code>POST_BUILD</code> 在链接完成后自动调用 <code>objcopy</code>，把 ELF 转成裸二进制和 Intel HEX。
+          所以每次 <code>cmake --build</code> 都会同时得到 <code>.elf</code>、<code>.bin</code>、<code>.hex</code>、<code>.map</code>。
+        </p>
+
+        <!-- 7.2 presets -->
+        <h3>7.2 CMakePresets.json：截图里的预设从哪来</h3>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">CMakePresets.json · L8-L25</span></div>
+          <pre><code>{
+  <span class="s">"name"</span>: <span class="s">"BoardHost"</span>,
+  <span class="s">"displayName"</span>: <span class="s">"C8T6 Board Host (MinSizeRel)"</span>,
+  <span class="s">"generator"</span>: <span class="s">"Ninja"</span>,
+  <span class="s">"binaryDir"</span>: <span class="s">"${sourceDir}/build"</span>,
+  <span class="s">"toolchainFile"</span>: <span class="s">"${sourceDir}/cmake/arm-none-eabi.cmake"</span>,
+  <span class="s">"cacheVariables"</span>: { <span class="s">"CMAKE_BUILD_TYPE"</span>: <span class="s">"MinSizeRel"</span> }
+}</code></pre>
+        </div>
+        <p class="small">
+          这一段就是第 10 节截图的“源头”：IDE 把 <code>displayName</code> 原样显示在下拉框里。
+          <code>binaryDir</code> 决定构建目录是 <code>board_host/build</code>，<code>toolchainFile</code> 决定用
+          <code>arm-none-eabi-gcc</code>，<code>CMAKE_BUILD_TYPE=MinSizeRel</code> 决定优化级别。
+        </p>
+
+        <!-- 7.3 toolchain -->
+        <h3>7.3 cmake/arm-none-eabi.cmake：交叉编译工具链</h3>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">cmake/arm-none-eabi.cmake · L1-L17</span></div>
+          <pre><code><span class="k">set</span>(CMAKE_SYSTEM_NAME Generic)
+<span class="k">set</span>(CMAKE_SYSTEM_PROCESSOR arm)
+<span class="k">set</span>(CMAKE_C_COMPILER arm-none-eabi-gcc)
+<span class="k">set</span>(CMAKE_ASM_COMPILER arm-none-eabi-gcc)
+<span class="k">set</span>(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+
+<span class="k">set</span>(MCU_FLAGS <span class="s">"-mcpu=cortex-m3 -mthumb"</span>)
+<span class="k">set</span>(CMAKE_C_FLAGS <span class="s">"${CMAKE_C_FLAGS} ${MCU_FLAGS} -Os -g3 -std=gnu11 -Wall -Wextra -ffunction-sections -fdata-sections"</span>)
+<span class="k">set</span>(CMAKE_EXE_LINKER_FLAGS <span class="s">"... --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections ..."</span>)</code></pre>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>参数</th><th>作用</th></tr></thead>
+            <tbody>
+              <tr><td><code>-mcpu=cortex-m3 -mthumb</code></td><td>生成 Cortex-M3 的 Thumb 指令</td></tr>
+              <tr><td><code>-Os</code></td><td>体积优先优化；MinSizeRel 预设也会再加一次 <code>-Os</code>，重复但无害</td></tr>
+              <tr><td><code>-g3</code></td><td>保留最大调试信息；ELF 900 KB 主要来自它，不占 Flash</td></tr>
+              <tr><td><code>-ffunction-sections -fdata-sections</code> + <code>--gc-sections</code></td><td>每个函数/变量单独成段，链接时删掉没用的，省 Flash</td></tr>
+              <tr><td><code>--specs=nano.specs</code></td><td>用 newlib-nano，减小 libc 体积</td></tr>
+              <tr><td><code>--specs=nosys.specs</code></td><td>提供空系统调用桩（裸机没有文件系统/堆管理）</td></tr>
+              <tr><td><code>-Wl,--print-memory-usage</code></td><td>链接结束打印 Flash/RAM 占用，方便看余量</td></tr>
+              <tr><td><code>-Wl,--no-warn-rwx-segments</code></td><td>关闭“可读可写可执行段”警告；嵌入式链接脚本常见</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 7.4 linker -->
+        <h3>7.4 链接脚本：64 KB Flash / 20 KB RAM 怎么排</h3>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">linker/STM32F103C8_HOST.ld · L52-L66</span></div>
+          <pre><code>ENTRY(Reset_Handler)
+_estack = ORIGIN(RAM) + LENGTH(RAM);   <span class="c">// 栈从 RAM 顶端往下长</span>
+_Min_Heap_Size  = 0x200;               <span class="c">// 至少 512 B 堆</span>
+_Min_Stack_Size = 0x400;               <span class="c">// 至少 1 KB 栈</span>
+
+MEMORY
+{
+  RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 20K
+  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 64K
+}</code></pre>
+        </div>
+        <p class="small">
+          后面依次是：<code>.isr_vector</code>（必须放在 0x08000000，复位后 CPU 从这里取栈顶和 Reset_Handler）、
+          <code>.text</code>（代码）、<code>.rodata</code>（常量）、<code>.data</code>（有初值的全局变量，加载地址在 Flash、运行地址在 RAM）、
+          <code>.bss</code>（零初始化全局变量）、<code>._user_heap_stack</code>（预留堆栈）。
+          <code>_sidata</code> / <code>_sdata</code> / <code>_edata</code> 这些符号由启动文件用来把 <code>.data</code> 从 Flash 拷到 RAM、把 <code>.bss</code> 清零。
+        </p>
+
+        <!-- 7.5 host.h -->
+        <h3>7.5 host.h：整个工程的“参数总表”</h3>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Inc/host.h · L55-L76</span></div>
+          <pre><code><span class="k">#define</span> HOST_MAX_PAYLOAD   260u
+<span class="k">#define</span> HOST_CHUNK         256u   <span class="c">// 每个 DATA 帧携带的固件字节数</span>
+<span class="k">#define</span> HOST_WINDOW        8u     <span class="c">// 一次转发 8 帧，和 bootloader 的 ACK_EVERY 一致</span>
+<span class="k">#define</span> HOST_APP_MAX_SIZE  (238u * 1024u)
+
+<span class="k">#define</span> HOST_WINDOW_GAP_MS 20u
+<span class="k">#define</span> HOST_START_TIMEOUT_MS 1200u
+<span class="k">#define</span> HOST_START_RETRY_MAX  3u
+<span class="k">#define</span> HOST_DATA_TIMEOUT_MS  500u
+<span class="k">#define</span> HOST_DATA_RETRY_MAX   1u
+<span class="k">#define</span> HOST_END_TIMEOUT_MS   6000u</code></pre>
+        </div>
+        <ul class="small">
+          <li><b>260</b>：最大 payload。DATA 是 <code>seq(2) + 256</code> = 258，留 2 字节余量。</li>
+          <li><b>8</b>：必须和 Bootloader 的 <code>BOOT_ACK_EVERY</code> 一致，否则两边对“什么时候回 ACK”理解不同。</li>
+          <li><b>238 KB</b>：RCT6 App 区上限，和 Bootloader 的 <code>BOOT_APP_MAX_SIZE</code> 一致。</li>
+          <li><b>20 ms</b>：帧间空闲阈值。PC 连续发 8 帧时，帧与帧之间几乎无间隔；停止超过 20 ms 就认为这一窗发完了。</li>
+          <li><b>1200 ms × 3</b>：START 重发；<b>500 ms + 1 次 PING</b>：DATA 重试，总共约 1 s，小于 PC 的 2 s 等待；<b>6000 ms</b>：END 等待，和 PC 的 6 s 对齐。</li>
+        </ul>
+
+        <!-- 7.6 host_proto -->
+        <h3>7.6 host_proto.c：CRC 与逐字节解析</h3>
+        <p>这个文件不碰任何 HAL 外设，只做纯计算，所以可以拿到 PC 上做单元测试。</p>
+        <div class="grid-2">
+          <div class="card tight">
+            <h4>CRC16（帧级）</h4>
+            <p class="small">CCITT-FALSE：<code>poly=0x1021</code>，<code>init=0xFFFF</code>，不反射、不取反。覆盖 <code>CMD + LEN + PAYLOAD</code>，不覆盖 <code>AA 55</code>。</p>
+          </div>
+          <div class="card tight">
+            <h4>CRC32（整包）</h4>
+            <p class="small">标准 zlib：<code>poly=0xEDB88320</code>，<code>init=0xFFFFFFFF</code>，最后 <code>^0xFFFFFFFF</code>。C8T6 边收边算，不存整包。</p>
+          </div>
+        </div>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/host_proto.c · 帧编码 L86-L118</span></div>
+          <pre><code>total = frame-&gt;len + 7u;                 <span class="c">// AA55 + CMD + LEN(2) + PAYLOAD + CRC16(2)</span>
+out[0] = 0xAA; out[1] = 0x55;
+out[2] = frame-&gt;cmd;
+out[3] = len &amp; 0xFF; out[4] = len &gt;&gt; 8;
+<span class="f">memcpy</span>(&amp;out[5], frame-&gt;payload, frame-&gt;len);
+
+uint16_t crc = <span class="f">HostCrc16</span>(&amp;out[2], frame-&gt;len + 3u);  <span class="c">// 从 CMD 开始算</span>
+out[5 + len] = crc &amp; 0xFF;
+out[6 + len] = crc &gt;&gt; 8;</code></pre>
+        </div>
+        <p>解析器是一个 8 状态的小状态机，逐字节喂入：</p>
+        <div class="chips">
+          <span class="chip">SOF0 等 AA</span><span class="chip">SOF1 等 55</span><span class="chip">CMD</span><span class="chip">LEN0</span><span class="chip">LEN1</span><span class="chip">PAYLOAD</span><span class="chip">CRC0</span><span class="chip">CRC1</span>
+        </div>
+        <ul class="small">
+          <li><b>AA AA 55</b>：如果 <code>SOF1</code> 收到的是 <code>AA</code> 而不是 <code>55</code>，它保持在 <code>SOF1</code>，这样重叠帧头不会漏掉。</li>
+          <li><b>长度防越界</b>：<code>LEN1</code> 拼完后如果 <code>&gt; HOST_MAX_PAYLOAD</code>，直接复位，防止写穿 <code>payload</code> 数组。</li>
+          <li><b>body 缓冲</b>：把 <code>CMD+LEN+PAYLOAD</code> 同时存到 <code>parser-&gt;body</code>，收完直接对这一段算 CRC16，不用重新拼。</li>
+          <li><b>CRC 错</b>：丢帧、重新找 <code>AA55</code>；发送方超时后会重传。</li>
+          <li><b>为什么不在中断里解析</b>：一帧最多 265 B，还要算 CRC；放中断里会拖长中断响应，可能丢下一个字节。中断只负责入环。</li>
+        </ul>
+
+        <!-- 7.7 port_uart -->
+        <h3>7.7 port_uart.c：双串口与环形缓冲</h3>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/port_uart.c · L24-L44</span></div>
+          <pre><code><span class="k">#define</span> HOST_RX_RING_SIZE 4096u   <span class="c">// 一个 8 帧窗口最多 8×265 = 2120 B，2 KB 不够，所以 4 KB</span>
+
+UART_HandleTypeDef huart1;   <span class="c">// 下游：RCT6</span>
+UART_HandleTypeDef huart2;   <span class="c">// 上游：PC</span>
+
+<span class="k">typedef struct</span> {
+    uint8_t  buf[HOST_RX_RING_SIZE];
+    <span class="k">volatile</span> uint16_t head;
+    <span class="k">volatile</span> uint16_t tail;
+} HostRing;</code></pre>
+        </div>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/port_uart.c · 中断回调 L89-L127</span></div>
+          <pre><code><span class="k">void</span> <span class="f">HAL_UART_RxCpltCallback</span>(UART_HandleTypeDef *huart)
+{
+    <span class="k">if</span> (huart-&gt;Instance == USART1) {
+        <span class="f">HostRing_Push</span>(&amp;s_down.ring, s_down.rx_byte);       <span class="c">// 只入环</span>
+        <span class="f">HAL_UART_Receive_IT</span>(&amp;huart1, &amp;s_down.rx_byte, 1u); <span class="c">// 重新挂接收</span>
+    } <span class="k">else if</span> (huart-&gt;Instance == USART2) { <span class="c">/* 同理 */</span> }
+}</code></pre>
+        </div>
+        <p class="small">
+          每个方向一个 4 KB 环。Cortex-M3 上 16 位对齐读写是原子的，而且这里只有“中断写 head、主循环读 tail”的
+          单生产者/单消费者模型，所以不需要关中断保护。环满时丢新字节，不覆盖旧数据；发送方等不到 ACK 会重传。
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>函数</th><th>做什么</th><th>注意点</th></tr></thead>
+            <tbody>
+              <tr><td><code>HostRing_Push</code></td><td>中断里写一个字节，head 前进</td><td>满了丢新字节，不阻塞</td></tr>
+              <tr><td><code>HostRing_Pop</code></td><td>主循环取一个字节，tail 前进</td><td>空返回 0</td></tr>
+              <tr><td><code>HostLink_Poll</code></td><td>连续 Pop，喂给解析器，直到凑出一帧</td><td>非阻塞；一次调用最多返回一帧</td></tr>
+              <tr><td><code>HostLink_Send</code></td><td>编码到栈上 <code>out[267]</code>，<code>HAL_UART_Transmit</code> 阻塞发送</td><td>一帧约 23 ms @115200；超时 1000 ms</td></tr>
+              <tr><td><code>HAL_UART_ErrorCallback</code></td><td>清 ORE/NE/FE/PE 后重新挂接收</td><td>不清 ORE，后续接收会一直失败</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 7.8 host_core -->
+        <h3>7.8 host_core.c：核心状态机</h3>
+        <p>这是最值得读的文件。它把“收帧、缓存、转发、ACK、重试、CRC”全部串起来。先看会话状态：</p>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/host_core.c · L28-L44</span></div>
+          <pre><code><span class="k">static</span> HostState s_state;
+<span class="k">static</span> uint32_t s_total_len;        <span class="c">// START 声明的 App 总长度</span>
+<span class="k">static</span> uint16_t s_up_next_seq;      <span class="c">// 期待 PC 发的下一个 seq</span>
+<span class="k">static</span> uint16_t s_up_acked_seq;     <span class="c">// 已被 RCT6 确认到的 seq（回退基准）</span>
+<span class="k">static</span> uint16_t s_window_start_seq; <span class="c">// 当前窗口第一帧的 seq</span>
+<span class="k">static</span> HostChunk s_window[HOST_WINDOW]; <span class="c">// 8 × 256 B</span>
+<span class="k">static</span> uint8_t   s_window_count;
+<span class="k">static</span> uint32_t s_crc32;            <span class="c">// 边转发边算的整包 CRC32</span>
+<span class="k">static</span> uint8_t  s_started;
+<span class="k">static</span> uint32_t s_last_up_ms;
+<span class="k">static</span> uint32_t s_last_down_ms;
+<span class="k">static</span> uint8_t  s_retry;</code></pre>
+        </div>
+
+        <h4>收 DATA：检查 seq、入窗、更新 CRC32</h4>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/host_core.c · HandleData 的关键判断 L267-L318</span></div>
+          <pre><code>seq      = <span class="f">ReadLe16</span>(&amp;frame-&gt;payload[0]);
+data_len = frame-&gt;len - 2u;
+
+<span class="k">if</span> (seq &lt; s_up_next_seq) {                 <span class="c">// PC 重发旧帧</span>
+    <span class="f">AckUp</span>(HOST_OK, s_up_acked_seq);        <span class="c">// 只回“目标已确认的位置”</span>
+    <span class="k">return</span>;
+}
+<span class="k">if</span> (seq != s_up_next_seq) {                <span class="c">// 跳号</span>
+    <span class="f">AckUp</span>(HOST_ERR_SEQ, s_up_next_seq);    <span class="c">// 告诉 PC 从哪继续</span>
+    <span class="k">return</span>;
+}
+
+<span class="c">// 入窗</span>
+chunk-&gt;seq = seq; chunk-&gt;len = data_len;
+<span class="f">memcpy</span>(chunk-&gt;data, &amp;frame-&gt;payload[2], data_len);
+s_crc32 = <span class="f">HostCrc32Update</span>(s_crc32, &amp;frame-&gt;payload[2], data_len);
+s_up_next_seq++; s_window_count++;
+
+<span class="c">// 满 8 帧，或最后一帧不足 256 B → 立即转发</span>
+<span class="k">if</span> ((s_window_count &gt;= HOST_WINDOW) || (data_len &lt; HOST_CHUNK)) {
+    <span class="f">SendWindow</span>();
+}</code></pre>
+        </div>
+        <p class="small">
+          注意 CRC32 只覆盖 DATA 的固件字节，不覆盖 seq。这样和 PC 的 <code>zlib.crc32(image)</code> 完全对得上。
+        </p>
+
+        <h4>转发窗口与部分重发</h4>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/host_core.c · SendWindow / ResendFrom L143-L185</span></div>
+          <pre><code><span class="k">static void</span> <span class="f">SendWindow</span>(<span class="k">void</span>)
+{
+    <span class="k">for</span> (uint8_t i = 0; i &lt; s_window_count; i++)
+        <span class="f">SendDataDown</span>(&amp;s_window[i]);       <span class="c">// 连续发，不等待</span>
+
+    s_state = HOST_ST_WAIT_DATA_ACK;
+    s_last_down_ms = <span class="f">HostPort_GetTick</span>();
+    s_retry = 0u;
+}
+
+<span class="k">static int</span> <span class="f">ResendFrom</span>(uint16_t seq)
+{
+    <span class="k">if</span> ((seq &lt; s_window_start_seq) ||
+        (seq &gt;= s_window_start_seq + s_window_count)) <span class="k">return</span> 0;
+
+    uint16_t index = seq - s_window_start_seq;
+    <span class="k">for</span> (uint16_t i = index; i &lt; s_window_count; i++)
+        <span class="f">SendDataDown</span>(&amp;s_window[i]);       <span class="c">// 从中间重发</span>
+    ...
+}</code></pre>
+        </div>
+        <p class="small">
+          <code>SendWindow</code> 只“发”，不等待。ACK 由主循环里的 <code>HostCore_OnDownFrame()</code> 处理，
+          所以发送 8 帧的过程中不会把整个固件卡死；UART 中断仍然在收下一批字节。
+        </p>
+
+        <h4>END：先本地验 CRC32，再决定是否转发</h4>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/host_core.c · HandleEnd L342-L355</span></div>
+          <pre><code>want_crc = <span class="f">ReadLe32</span>(&amp;frame-&gt;payload[0]);
+<span class="k">if</span> (<span class="f">HostCrc32Finish</span>(s_crc32) != want_crc) {
+    <span class="f">AckUp</span>(HOST_ERR_VERIFY, s_up_acked_seq);  <span class="c">// 坏镜像，PC 重来</span>
+    s_state = HOST_ST_ERROR;
+    <span class="k">return</span>;                                  <span class="c">// 不把坏 END 转给 RCT6</span>
+}
+
+s_state = HOST_ST_WAIT_END_ACK;
+<span class="f">SendEndDown</span>(want_crc);</code></pre>
+        </div>
+
+        <h4>主循环任务：六件事，全部非阻塞</h4>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/host_core.c · HostCore_Task L485-L553（摘要）</span></div>
+          <pre><code><span class="k">void</span> <span class="f">HostCore_Task</span>(<span class="k">void</span>)
+{
+    <span class="c">// 1. 收 PC 的帧</span>
+    <span class="k">while</span> (<span class="f">HostPort_PollUp</span>(&amp;frame)) <span class="f">HostCore_OnUpFrame</span>(&amp;frame);
+
+    <span class="c">// 2. 收 RCT6 的 ACK</span>
+    <span class="k">while</span> (<span class="f">HostPort_PollDown</span>(&amp;frame)) <span class="f">HostCore_OnDownFrame</span>(&amp;frame);
+
+    <span class="c">// 3. COLLECT 且窗口非空，空闲 20 ms → 认为这一窗发完</span>
+    <span class="k">if</span> (state == COLLECT &amp;&amp; count &gt; 0 &amp;&amp; now - last_up &gt;= 20)
+        <span class="f">SendWindow</span>();
+
+    <span class="c">// 4. START 超时：重发 3 次</span>
+    <span class="c">// 5. DATA 超时：发 PING，再等 500 ms</span>
+    <span class="c">// 6. END 超时：报错，不假装成功</span>
+}</code></pre>
+        </div>
+        <div class="note">
+          <span class="t">为什么主循环不会被“等 ACK”卡住</span>
+          状态机只记录“我已经发出去了、现在等 ACK”，然后立刻返回。下一轮循环继续收 PC 的下一批字节、
+          继续收 RCT6 的 ACK。真正的“等待”只发生在超时判断里，靠 <code>HAL_GetTick()</code> 比较时间，不阻塞。
+        </div>
+
+        <!-- 7.9 main -->
+        <h3>7.9 main.c：裸机入口</h3>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">Src/main.c · L53-L71</span></div>
+          <pre><code><span class="k">int</span> <span class="f">main</span>(<span class="k">void</span>)
+{
+    <span class="f">HAL_Init</span>();                 <span class="c">// SysTick 1 ms，NVIC 分组</span>
+    <span class="f">SystemClock_Config</span>();       <span class="c">// HSE 8 MHz → PLL ×9 → 72 MHz</span>
+
+    <span class="f">HostPort_Init</span>();            <span class="c">// 两个 UART + 环形缓冲 + 解析器</span>
+    <span class="f">HostCore_Init</span>();            <span class="c">// 状态机清空，进入 IDLE</span>
+
+    <span class="k">for</span> (;;) {
+        <span class="f">HostCore_Task</span>();        <span class="c">// 收帧/转发/ACK/超时</span>
+        <span class="f">HAL_Delay</span>(1u);           <span class="c">// 让出 1 ms，避免空转</span>
+    }
+}</code></pre>
+        </div>
+        <p class="small">
+          <code>SysTick_Handler</code> 只调用 <code>HAL_IncTick()</code>，给 <code>HAL_GetTick()</code> 提供 1 ms 时基。
+          <code>HardFault_Handler</code> 和 <code>Error_Handler</code> 都是关中断后死循环，现场调试时可以用调试器 attach 看 PC/LR。
+          没有 FreeRTOS，也没有看门狗。
+        </p>
+      </section>
+
+      <!-- ========== 08 数字 ========== -->
+      <section id="numbers">
+        <div class="sec-head">
+          <div class="num">08</div>
+          <div><h2>关键数字与设计取舍</h2><div class="en">Numbers &amp; trade-offs</div></div>
+        </div>
+
+        <div class="card">
+          <div class="grid-3">
+            <div class="stat" style="background:#f8fafc;border-color:var(--line)">
+              <div class="k" style="color:#0f766e">8 × 256 B</div><div class="l" style="color:#64748b">一个窗口的固件数据 = 2,048 B</div>
+            </div>
+            <div class="stat" style="background:#f8fafc;border-color:var(--line)">
+              <div class="k" style="color:#0f766e">8 × 265 B</div><div class="l" style="color:#64748b">一个窗口的线上字节 = 2,120 B</div>
+            </div>
+            <div class="stat" style="background:#f8fafc;border-color:var(--line)">
+              <div class="k" style="color:#0f766e">4 KB × 2</div><div class="l" style="color:#64748b">两个方向的环形缓冲</div>
+            </div>
+            <div class="stat" style="background:#f8fafc;border-color:var(--line)">
+              <div class="k" style="color:#c2410c">952 帧</div><div class="l" style="color:#64748b">238 KB ÷ 256 B</div>
+            </div>
+            <div class="stat" style="background:#f8fafc;border-color:var(--line)">
+              <div class="k" style="color:#c2410c">119 窗</div><div class="l" style="color:#64748b">952 ÷ 8</div>
+            </div>
+            <div class="stat" style="background:#f8fafc;border-color:var(--line)">
+              <div class="k" style="color:#c2410c">≥ 21 s</div><div class="l" style="color:#64748b">115200 下 238 KB 的理论下限</div>
+            </div>
+          </div>
+        </div>
+
+        <h3>超时链条：为什么是 1.2 s / 0.5 s / 6 s</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>阶段</th><th>board_host 策略</th><th>PC 侧策略</th><th>为什么这样配</th></tr></thead>
+            <tbody>
+              <tr><td>START</td><td>1.2 s 超时，重发 3 次</td><td>1.2 s 超时，重试 5 次</td><td>RCT6 上电后只等 3 s；PC 多试几次，方便“先开脚本再复位板子”</td></tr>
+              <tr><td>DATA 窗口</td><td>500 ms 等 ACK；超时发 PING，再等 500 ms</td><td>2 s 等 ACK</td><td>C8T6 的 1 s 重试必须小于 PC 的 2 s，否则两端同时回退会乱</td></tr>
+              <tr><td>END</td><td>6 s</td><td>6 s</td><td>RCT6 要写 Meta、校验、可能已经跳 App；给足时间，但超时仍报错</td></tr>
+              <tr><td>窗口结束</td><td>20 ms 空闲</td><td>一次发 8 帧后主动等 ACK</td><td>协议没有“窗口结束”命令，用空闲间隔推断</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>设计取舍与可以改进的点</h3>
+        <div class="grid-2">
+          <div class="card tight">
+            <h4 style="color:#0f766e">做得好的地方</h4>
+            <ul class="small">
+              <li><b>不存整包</b>：2 KB 窗口 + 4 KB 环，20 KB RAM 够用；实测 bss 13,108 B。</li>
+              <li><b>中断极短</b>：只搬 1 字节入环，解析/CRC 在主循环，115200 下不容易丢字节。</li>
+              <li><b>协议完全兼容</b>：CRC16/CRC32、命令字、窗口大小都和 Bootloader 一致，RCT6 不需要改。</li>
+              <li><b>CRC 前置校验</b>：坏镜像在 C8T6 就被挡住，不浪费 RCT6 的擦写寿命。</li>
+              <li><b>超时链自洽</b>：C8T6 的 1 s 重试 &lt; PC 的 2 s，避免两端同时回退。</li>
+            </ul>
+          </div>
+          <div class="card tight">
+            <h4 style="color:#c2410c">值得注意 / 可加强</h4>
+            <ul class="small">
+              <li><b>启动文件型号不匹配</b>：用 XE 启动文件跑 C8T6，建议换 xB（见 7.1）。</li>
+              <li><b>20 ms 推断窗口结束</b>：如果 PC 侧写入被调度卡住超过 20 ms，可能提前转发半窗；PC 会收到 ERR_STATE。可以改成显式窗口结束或加大阈值。</li>
+              <li><b>无进展重发</b>：<code>ResendFrom()</code> 每次都会把 <code>s_retry</code> 清零；如果目标一直回同一个 <code>next_seq</code>，C8T6 会反复重发。可以加“连续无进展次数”上限。</li>
+              <li><b>HardFault 无日志</b>：现场死机只能 attach 调试器；可以加 LED 闪烁码或把现场写进备份寄存器。</li>
+              <li><b>无看门狗</b>：量产环境建议加 IWDG，并在主循环喂狗。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="warn">
+          <span class="t">一个容易忽略的 RAM 账</span>
+          两个 4 KB 环 = 8,192 B；2 KB 窗口 = 2,048 B；两个解析器各约 530 B；再加其他静态变量，
+          合计 13,108 B bss。20 KB RAM 剩下约 7 KB 给栈和堆（链接脚本预留 1 KB 栈 + 512 B 堆）。
+          再加一个大缓冲前，先看 <code>arm-none-eabi-size</code> 的 bss。
+        </div>
+      </section>
+
+      <!-- ========== 09 clangd ========== -->
+      <section id="clangd">
+        <div class="sec-head">
+          <div class="num">09</div>
+          <div><h2>两个 .clangd 对比</h2><div class="en">board_host vs CARTESTFreertos</div></div>
+        </div>
+
+        <p>
+          <code>.clangd</code> 是 clangd 的目录级配置。clangd 需要知道每个源文件的编译参数
+          （头文件路径、宏、CPU 标志），否则会用启发式猜测，STM32 的 HAL 头文件很容易报红。
+          两个工程的差别只有两点：<b>编译数据库从哪来</b>、<b>要不要压制误报</b>。
+        </p>
+
+        <div class="compare">
+          <div class="card">
+            <h4>board_host/.clangd</h4>
+            <div class="code">
+              <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">board_host/.clangd</span></div>
+              <pre><code><span class="c"># board_host 是独立 CMake 工程：</span>
+<span class="c">#   board_host/compile_commands.json 由 CMake 自动复制到这里。</span>
+<span class="c"># 这个文件只处理 CubeMX hal_conf.h 单独打开时的误报。</span>
+If:
+  PathMatch: .*stm32f1xx_hal_conf\.h
+Diagnostics:
+  Suppress: [unknown_typename]</code></pre>
+            </div>
+            <ul class="small">
+              <li><b>没有写</b> <code>CompilationDatabase</code>。</li>
+              <li>clangd 会从每个源文件所在目录向上找 <code>compile_commands.json</code>，最终找到工程根目录那份。</li>
+              <li>根目录那份是 <code>host_clangd</code> 目标从 <code>build/</code> 复制出来的。</li>
+              <li>只对 <code>stm32f1xx_hal_conf.h</code> 压制 <code>unknown_typename</code>。</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h4>CARTESTFreertos/.clangd</h4>
+            <div class="code">
+              <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">C:\flushbonading\CARTESTFreertos\.clangd</span></div>
+              <pre><code>CompileFlags:
+  CompilationDatabase: build/Debug
+Diagnostics:
+  Suppress: []</code></pre>
+            </div>
+            <ul class="small">
+              <li><b>显式指定</b>数据库为 <code>build/Debug/compile_commands.json</code>。</li>
+              <li>路径相对于 <code>.clangd</code> 文件所在目录，也就是项目根。</li>
+              <li>不需要把数据库复制到根目录。</li>
+              <li><code>Suppress: []</code> 表示不压制任何诊断。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>维度</th><th>board_host</th><th>CARTESTFreertos</th></tr></thead>
+            <tbody>
+              <tr><td>数据库位置</td><td>工程根目录 <code>compile_commands.json</code>（由 <code>build/</code> 复制）</td><td><code>build/Debug/compile_commands.json</code>（CMake 直接生成）</td></tr>
+              <tr><td>谁负责生成</td><td><code>CMakeLists.txt</code> 里的 <code>host_clangd</code> 自定义目标</td><td>CMake 配置 Debug 预设时自动生成</td></tr>
+              <tr><td>是否需要复制</td><td>是，每次构建复制一次（内容相同则跳过）</td><td>否，clangd 直接读构建目录</td></tr>
+              <tr><td>对构建目录的依赖</td><td>依赖 <code>build/</code> 存在；如果构建目录改名，复制目标也要改</td><td>强依赖 <code>build/Debug</code>；如果只构建 Release/App16K，clangd 仍读 Debug 的旧参数</td></tr>
+              <tr><td>诊断压制</td><td>只压制 <code>hal_conf.h</code> 的 <code>unknown_typename</code></td><td>不压制任何诊断</td></tr>
+              <tr><td>适合场景</td><td>单预设、想保持根目录简单可见</td><td>多预设、构建目录按 <code>build/${presetName}</code> 分开</td></tr>
+              <tr><td>潜在坑</td><td>根目录多一个生成文件；已加入 .gitignore</td><td>如果 <code>build/Debug</code> 不存在，clangd 索引会退化</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note">
+          <span class="t">为什么 board_host 要压制 unknown_typename</span>
+          <code>stm32f1xx_hal_conf.h</code> 是 CubeMX 生成的“总开关”头文件，里面用宏决定包含哪些 HAL 头。
+          单独在编辑器里打开它时，clangd 可能没有完整编译上下文，把一些 HAL 类型当成未知类型。
+          这个误报不影响编译，也不影响真正被 <code>.c</code> 包含时的分析，所以只对这个文件路径压制。
+        </div>
+
+        <div class="info">
+          <span class="t">如果想让 board_host 更简单</span>
+          也可以把 <code>.clangd</code> 改成：
+          <code>CompileFlags: CompilationDatabase: build</code>，
+          然后删掉 <code>host_clangd</code> 复制目标。两种做法等价；当前做法多一个根目录副本，但
+          IDE 里“打开工程就能看到 compile_commands.json”，对新手更直观。
+        </div>
+      </section>
+
+      <!-- ========== 10 截图 ========== -->
+      <section id="screenshot">
+        <div class="sec-head">
+          <div class="num">10</div>
+          <div><h2>截图是什么、怎么来的</h2><div class="en">The CMake preset picker</div></div>
+        </div>
+
+        <div class="card">
+          <p>
+            你发的那张截图，是 <b>Trae / VS Code 里 CMake Tools 插件的“选择配置预设”下拉框</b>，
+            不是固件运行画面，也不是报错。它的内容是：
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>截图元素</th><th>含义</th><th>来源</th></tr></thead>
+              <tbody>
+                <tr><td>顶部 <code>board_host</code></td><td>当前打开的工作区文件夹是 board_host</td><td>你在 IDE 里打开的目录</td></tr>
+                <tr><td>搜索框“选择 board_host 的配置预设”</td><td>CMake Tools 的 Configure Preset 快速选择器</td><td>点击状态栏的预设按钮，或执行命令 <code>CMake: Select Configure Preset</code></td></tr>
+                <tr><td><b>C8T6 Board Host (MinSizeRel)</b></td><td>唯一检测到的预设，当前被选中</td><td><code>CMakePresets.json</code> 里的 <code>displayName</code></td></tr>
+                <tr><td>“添加新预设...”</td><td>新建一个预设（会写 CMakePresets.json 或 CMakeUserPresets.json）</td><td>CMake Tools 自带选项</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="small muted">
+            截图背后的 Trae 欢迎页（“与 AI 对话 Ctrl+U”“Editor 内 AI 编码 Ctrl+I”）只是 IDE 界面，
+            和这个嵌入式工程无关。
+          </p>
+        </div>
+
+        <h3>选中它之后发生了什么</h3>
+        <div class="timeline">
+          <div class="step">
+            <div class="st">1 · IDE 读取 CMakePresets.json</div>
+            <div class="sd">找到 <code>configurePresets[0]</code>：名字 <code>BoardHost</code>，显示名 <code>C8T6 Board Host (MinSizeRel)</code>。</div>
+          </div>
+          <div class="step">
+            <div class="st">2 · 用指定工具链配置</div>
+            <div class="sd">生成器 Ninja，构建目录 <code>board_host/build</code>，工具链 <code>cmake/arm-none-eabi.cmake</code>，构建类型 <code>MinSizeRel</code>。</div>
+          </div>
+          <div class="step">
+            <div class="st">3 · 生成 build/ 下的文件</div>
+            <div class="sd"><code>build.ninja</code>、<code>CMakeCache.txt</code>、<code>compile_commands.json</code>，然后 <code>host_clangd</code> 把数据库复制到根目录。</div>
+          </div>
+          <div class="step">
+            <div class="st">4 · 点击 Build 时执行</div>
+            <div class="sd"><code>cmake --build build</code>，最终产出 <code>board_host.elf/.bin/.hex/.map</code>。</div>
+          </div>
+        </div>
+
+        <h3>“MinSizeRel”是什么意思</h3>
+        <p>
+          CMake 的内置构建类型之一，给编译器加 <code>-Os -DNDEBUG</code>：优先减小代码体积、关闭 <code>assert</code>。
+          对这个 64 KB Flash 的 C8T6 很合适。注意工具链文件里固定加了 <code>-g3</code>，所以即使是 MinSizeRel，
+          ELF 里仍然保留调试信息——这也是 <code>.elf</code> 很大、<code>.bin</code> 很小的原因。
+        </p>
+
+        <details class="card tight" style="cursor:pointer">
+          <summary style="font-weight:700;color:#0f766e">为什么有时候看不到这个下拉框？</summary>
+          <ul class="small" style="margin-bottom:0">
+            <li>没有安装/启用 CMake Tools 插件；</li>
+            <li>打开的不是 <code>board_host</code> 文件夹，而是更上层的目录；</li>
+            <li>文件夹里没有 <code>CMakePresets.json</code> 或 <code>CMakeLists.txt</code>；</li>
+            <li>CMake Tools 正在配置中，或状态栏的预设项被隐藏。</li>
+          </ul>
+        </details>
+
+        <div class="info">
+          <span class="t">结论</span>
+          这张截图只说明“IDE 已经识别到 board_host 的 CMake 预设”，不代表代码有问题，也不代表板子在上电运行。
+          选它就等于告诉 IDE：“用 C8T6 Board Host (MinSizeRel) 这套参数来配置和构建。”
+        </div>
+      </section>
+
+      <!-- ========== 11 git ========== -->
+      <section id="git">
+        <div class="sec-head">
+          <div class="num">11</div>
+          <div><h2>Git 仓库与 .gitignore</h2><div class="en">Repository created</div></div>
+        </div>
+
+        <div class="card">
+          <p>
+            已经在 <code>board_host/</code> 下初始化了一个新的 Git 仓库：分支 <code>main</code>，
+            首次提交 <code>f67031a</code>，共 14 个源码/配置文件、2,104 行。
+          </p>
+          <div class="chips">
+            <span class="chip teal">git init -b main</span>
+            <span class="chip teal">commit f67031a</span>
+            <span class="chip">14 files</span>
+            <span class="chip amber">build/ 已忽略</span>
+            <span class="chip amber">*.obj 已忽略</span>
+            <span class="chip amber">*.bin/*.hex/*.map 已忽略</span>
+          </div>
+          <div class="code">
+            <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">board_host/.gitignore</span></div>
+            <pre><code><span class="c"># CMake / Ninja 构建目录（.obj、.d、.ninja_* 都在里面）</span>
+build/
+
+<span class="c"># 编译中间产物（防止构建目录改名后漏网）</span>
+*.obj
+*.o
+*.d
+*.su
+*.lst
+
+<span class="c"># 链接/烧录产物</span>
+*.elf
+*.axf
+*.map
+*.bin
+*.hex
+
+<span class="c"># 由 CMake 从 build/ 复制到根目录的 clangd 数据库</span>
+compile_commands.json
+
+<span class="c"># clangd 索引缓存</span>
+.cache/
+
+<span class="c"># 编辑器 / 系统垃圾</span>
+.vscode/
+Thumbs.db
+desktop.ini</code></pre>
+          </div>
+          <p class="small">
+            已用 <code>git check-ignore -v</code> 验证：<code>build/board_host.bin</code>、
+            <code>build/CMakeFiles/board_host.dir/Src/main.c.obj</code>、根目录 <code>compile_commands.json</code>、
+            <code>.cache/clangd/index</code> 都被正确忽略。首次提交里只有源码、头文件、CMake、链接脚本和配置文件。
+          </p>
+        </div>
+
+        <h3>两个必须知道的仓库注意事项</h3>
+        <div class="warn">
+          <span class="t">1 · 这是一个嵌套仓库</span>
+          父目录 <code>FreertosGUILab</code> 本身已经是一个 Git 仓库（HEAD 是 <code>8a1948e</code>），
+          <code>board_host</code> 之前是未跟踪目录。现在 <code>board_host/.git</code> 是一个独立仓库，
+          父仓库会把整个 <code>board_host/</code> 看作一个未跟踪的嵌套仓库。
+          <b>不要在父仓库里执行 <code>git add board_host</code></b>，否则它会被记录成一个 gitlink（类似 submodule 的指针），
+          而不是普通文件。两个仓库要分开管理。
+        </div>
+        <div class="warn">
+          <span class="t">2 · 单独 clone 这个仓库编不过</span>
+          <span class="file-chip">CMakeLists.txt</span> 里的 <code>HAL_ROOT</code> 指向 <code>../shared/third_party/stm32cube_f1</code>，
+          启动文件和 <code>system_stm32f1xx.c</code> 也在 <code>../shared</code>。
+          所以只 clone <code>board_host</code> 会缺少 HAL/CMSIS。三种处理方式：
+          <ul class="small" style="margin:8px 0 0">
+            <li>把 <code>shared/</code> 一起纳入仓库（移动目录或改成仓库内路径）；</li>
+            <li>把 <code>shared/</code> 做成 git submodule；</li>
+            <li>保持现在的父工程整体管理，board_host 只作为其中的独立子仓库。</li>
+          </ul>
+        </div>
+
+        <h3>常用命令</h3>
+        <div class="code">
+          <div class="bar"><span class="dot"></span><span class="dot y"></span><span class="dot g"></span><span class="path">board_host/</span></div>
+          <pre><code>git status                 <span class="c"># 查看工作区</span>
+git log --oneline          <span class="c"># 查看提交</span>
+git ls-files               <span class="c"># 查看被跟踪的文件（不会出现 build/ 下的 .obj）</span>
+git check-ignore -v build/board_host.bin  <span class="c"># 验证忽略规则</span></code></pre>
+        </div>
+      </section>
+
+      <!-- ========== 12 阅读顺序 ========== -->
+      <section id="reading">
+        <div class="sec-head">
+          <div class="num">12</div>
+          <div><h2>建议阅读顺序</h2><div class="en">How to read this codebase</div></div>
+        </div>
+
+        <div class="card">
+          <p>如果你是第一次看，不要从 <code>host_core.c</code> 第一行硬啃。按这个顺序，半天能建立完整心智模型：</p>
+          <div class="timeline">
+            <div class="step">
+              <div class="st">1 · host.h</div>
+              <div class="sd">先记住协议常量、窗口大小、超时和七个状态。这是“地图”。</div>
+            </div>
+            <div class="step">
+              <div class="st">2 · main.c</div>
+              <div class="sd">看初始化和主循环，确认它是裸机超级循环，不是 RTOS。</div>
+            </div>
+            <div class="step">
+              <div class="st">3 · port_uart.c</div>
+              <div class="sd">看中断如何只入环、主循环如何取帧、发送如何阻塞。理解“数据怎么进来、怎么出去”。</div>
+            </div>
+            <div class="step">
+              <div class="st">4 · host_proto.c</div>
+              <div class="sd">看 CRC16/CRC32 和帧解析状态机。理解“字节怎么变成一帧”。</div>
+            </div>
+            <div class="step">
+              <div class="st">5 · host_core.c</div>
+              <div class="sd">最后看状态机：HandleStart → HandleData → SendWindow → OnDownFrame → HandleEnd。配合第 5、6 节的时序和状态图。</div>
+            </div>
+            <div class="step">
+              <div class="st">6 · 对照 bootloader</div>
+              <div class="sd">再看 <code>bootloader/Inc/boot.h</code> 和 <code>bootloader/tools/iap_host.py</code>，确认两端常量完全一致。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="note">
+          <span class="t">最后的总结</span>
+          board_host 不是“又写了一个 Bootloader”，而是一个<b>带协议语义的 UART 中转器</b>：
+          用 2 KB 窗口解决 20 KB RAM 装不下 238 KB 固件的问题，用 ACK 转发解决 PC 和目标之间的流量控制，
+          用增量 CRC32 解决“不存整包也要验整包”的问题。把这三件事想通，整个工程就通了。
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div>board_host 项目详解 · 基于源码 commit <code>f67031a</code> · 2026-12-01</div>
+        <div>STM32F103C8T6 · 裸机 · CMake + Ninja + arm-none-eabi-gcc</div>
+      </footer>
+
+    </div>
+  </main>
+</div>
+
+<script>
+  // 顶部进度条
+  const progress = document.getElementById('progress');
+  const updateProgress = () => {
+    const h = document.documentElement;
+    const max = h.scrollHeight - h.clientHeight;
+    progress.style.width = (max > 0 ? (h.scrollTop / max) * 100 : 0) + '%';
+  };
+  document.addEventListener('scroll', updateProgress, {passive:true});
+  updateProgress();
+
+  // 侧边栏高亮
+  const links = [...document.querySelectorAll('.nav a')];
+  const sections = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (!entry.isIntersecting) return;
+      const id = '#' + entry.target.id;
+      links.forEach(a => a.classList.toggle('active', a.getAttribute('href') === id));
+    });
+  }, {rootMargin: '-15% 0px -70% 0px', threshold: 0});
+  sections.forEach(s => observer.observe(s));
+</script>
+</body>
+</html>

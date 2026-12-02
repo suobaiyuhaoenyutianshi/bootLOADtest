@@ -1,0 +1,99 @@
+/**
+ * @file    boot_flash.h
+ * @brief   F103 内部 Flash 页擦写 + 升级 Meta 管理。
+ *
+ * 硬件约束（STM32F103RCT6）：
+ *   - 页大小 2 KB；
+ *   - 只能按半字（16 位）编程；
+ *   - 写前必须擦除，擦除后整页为 0xFF；
+ *   - 擦一页 20~40 ms，不能在中断里做。
+ *
+ * Meta 放在最后一页（0x0803F800），记录：
+ *   - 这次 App 的长度；
+ *   - 整包 CRC32；
+ *   - 当前状态：UPDATING / VALID。
+ *
+ * 掉电安全的核心：
+ *   升级开始 -> Meta=UPDATING；
+ *   升级成功 -> Meta=VALID；
+ *   中途掉电 -> Boot 读到 UPDATING，拒绝跳转。
+ */
+
+#ifndef BOOT_FLASH_H
+#define BOOT_FLASH_H
+
+#include "boot.h"
+
+/* Meta.state 的取值 */
+#define BOOT_META_STATE_UPDATING  0u  /* 正在升级，App 不可信 */
+#define BOOT_META_STATE_VALID     1u  /* 升级完成且校验通过 */
+
+/**
+ * @brief Meta 页内容（24 字节）。
+ *
+ * 字段顺序固定，直接按结构体写入/读出；
+ * check 用来发现空白页之外的“半写/损坏”。
+ */
+typedef struct
+{
+    uint32_t magic;     /* "BOOT" */
+    uint32_t version;   /* 结构体版本，升级格式时递增 */
+    uint32_t state;     /* BOOT_META_STATE_UPDATING / VALID */
+    uint32_t app_len;   /* App 有效字节数 */
+    uint32_t app_crc;   /* 整包 CRC32 */
+    uint32_t check;     /* 前 5 个字段异或 0xA5A5A5A5 */
+} BootMeta;
+
+/**
+ * @brief 擦除一页 Flash。
+ *
+ * @param addr 页首地址（2 KB 对齐；App 区或 Meta 页）
+ * @return 0=成功，-1=参数非法/擦除失败
+ *
+ * 安全边界：Boot 区（0x08000000~0x08003FFF）永远不允许擦。
+ */
+int BootFlash_ErasePage(uint32_t addr);
+
+/**
+ * @brief 擦除并写入一页 App 数据。
+ *
+ * @param addr App 页首地址
+ * @param data 数据
+ * @param len  有效长度（<= 2 KB；不足部分保持 0xFF）
+ * @return 0=成功，-1=失败
+ *
+ * 每页都是“先擦后写”；奇数长度最后补 0xFF。
+ */
+int BootFlash_WritePage(uint32_t addr, const uint8_t *data, uint16_t len);
+
+/**
+ * @brief 读取并校验 Meta。
+ *
+ * @param meta 输出
+ * @return 0=合法；1=整页空白；2=损坏
+ *
+ * 空白通常表示“用户用 ST-Link 直接烧过 App，还没走过升级流程”，
+ * 此时允许 Boot 用 App 向量是否合法来决定跳不跳。
+ * 损坏则一律不跳，停在升级模式。
+ */
+int BootFlash_ReadMeta(BootMeta *meta);
+
+/**
+ * @brief 擦除 Meta 页并写入一份新 Meta。
+ *
+ * @param meta 待写内容；magic/version/check 会自动补齐
+ * @return 0=成功，-1=失败
+ */
+int BootFlash_WriteMeta(const BootMeta *meta);
+
+/**
+ * @brief 把 Meta 标记为 UPDATING。
+ *
+ * 在第一帧真正要写 App 的 DATA 之前调用。
+ * 如果已经是 UPDATING，直接返回 0，避免重复擦 Meta 页。
+ *
+ * @return 0=成功，-1=失败
+ */
+int BootFlash_InvalidateMeta(void);
+
+#endif /* BOOT_FLASH_H */

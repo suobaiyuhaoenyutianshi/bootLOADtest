@@ -1,0 +1,7 @@
+# board_host 是独立 CMake 工程：
+#   board_host/compile_commands.json 由 CMake 自动复制到这里。
+# 这个文件只处理 CubeMX hal_conf.h 单独打开时的误报。
+If:
+  PathMatch: .*stm32f1xx_hal_conf\.h
+Diagnostics:
+  Suppress: [unknown_typename]

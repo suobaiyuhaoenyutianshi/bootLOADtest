@@ -1,0 +1,6 @@
+# Bootloader 工程独立打开时使用。
+# 构建后 bootloader/compile_commands.json 由 CMake 自动复制过来。
+If:
+  PathMatch: .*stm32f1xx_hal_conf\.h
+Diagnostics:
+  Suppress: [unknown_typename]

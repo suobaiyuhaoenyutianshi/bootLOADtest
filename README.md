@@ -21,13 +21,15 @@ STM32F103RCT6 + FreeRTOS 的示波器/万用表 GUI 固件：SPI+DMA 刷屏、AD
 前置：`arm-none-eabi-gcc`、`cmake`(≥3.22)、`ninja`、`openocd` 都在 PATH 里。逐项体检见 [docs/env.md](docs/env.md)。
 
 ```powershell
-# 1. 配置 + 构建（在仓库根目录）
+# 1. 配置 + 构建（App 工程在 app/）
+cd app
 cmake --preset Debug
 cmake --build --preset Debug
+cd ..
 
 # 2. 烧录（ST-Link + OpenOCD）
 openocd -f interface/stlink.cfg -f target/stm32f1x.cfg `
-  -c "program build/Debug/FreertosGUILab.elf verify reset exit"
+  -c "program app/build/Debug/FreertosGUILab.elf verify reset exit"
 
 # 3. 串口 115200 8N1，上电第一行应看到：
 #    fw ver 0.1.0 | build <编译日期> <编译时间> | reset POR
@@ -35,27 +37,37 @@ openocd -f interface/stlink.cfg -f target/stm32f1x.cfg `
 
 构建成功的判据：`0 error 0 warning`，链接末尾打印内存占用（当前约 FLASH 99.9 KB / 256 KB，RAM 44.6 KB / 48 KB）。
 
-没有 USB-TTL 时，可用调试器读 RAM 中的日志/故障现场：`p hf_ctx`（HardFault 现场结构体，见 `Core/Src/stm32f1xx_it.c`）。
+没有 USB-TTL 时，可用调试器读 RAM 中的日志/故障现场：`p hf_ctx`（HardFault 现场结构体，见 `app/Core/Src/stm32f1xx_it.c`）。
 
 ## 3. 目录
 
 ```
-Core/            启动、CubeMX 外设初始化、串口 DMA、内存监控、HardFault 现场
-DmmAndGui/       万用表面板、波形捕获（双缓冲 + 浮点换算）、DAC 信号发生器
-LCD/             ILI9341 类屏的 SPI+DMA 驱动任务
-key/             按键扫描、公共队列消费者、慢回调队列消费者
-freeRTOS/        FreeRTOS 内核（heap_4）
-third_party/     STM32CubeF1 1.8.7 的 HAL 与 CMSIS 源码（随仓库提供）
-DRivers/         lcd.a 预编译库与头文件
-cmake/           工具链与 CubeMX 生成的构建脚本
+app/             App 工程（独立 CMake 工程）
+  Core/          启动、CubeMX 外设初始化、串口 DMA、内存监控、HardFault 现场
+  DmmAndGui/     万用表面板、波形捕获（双缓冲 + 浮点换算）、DAC 信号发生器
+  LCD/           ILI9341 类屏的 SPI+DMA 驱动任务
+  key/           按键扫描、公共队列消费者、慢回调队列消费者
+  freeRTOS/      FreeRTOS 内核（heap_4）
+  DRivers/       lcd.a 预编译库与头文件
+  cmake/         Debug / App16K 工具链与 CubeMX 构建脚本
+  linker/        STM32F103_APP.ld / STM32F103_DEBUG.ld
+  build/         App16K / Debug 生成物
+bootloader/      Bootloader 工程（独立 CMake 工程）
+  cmake/         Boot 工具链
+  linker/        STM32F103_BOOT.ld
+  tools/         iap_host.py（UART/CAN 上位机）
+  build/         Boot 生成物
+shared/          HAL/CMSIS、启动文件、system_stm32f1xx.c
+legacy/          旧链接脚本/旧工具链，保留兼容
 docs/            环境体检、调试记录、面试复盘等文档
 ```
 
 ## 4. 构建配置
 
 - `Debug`：`-O0 -g3 -Wall -Wextra -Wpedantic`；`Release`：`-Os -g0`。
-- 链接脚本：`stm32f103rctx_flash.ld`（Flash 256 KB @0x08000000，RAM 48 KB @0x20000000）。
-- HAL/CMSIS 路径由 `cmake/stm32cubemx/CMakeLists.txt` 里的 `HAL_ROOT` 指向 `third_party/stm32cube_f1`。
+- 链接脚本：`app/linker/STM32F103_DEBUG.ld`（Flash 256 KB @0x08000000，RAM 48 KB @0x20000000）。
+- `App16K` 预设：`app/linker/STM32F103_APP.ld`（App @0x08004000，238 KB），配合 Bootloader。
+- HAL/CMSIS 路径由 `app/cmake/stm32cubemx/CMakeLists.txt` 里的 `HAL_ROOT` 指向 `shared/third_party/stm32cube_f1`。
 - 若用 STM32CubeMX 重新生成代码，它会把 HAL 路径写成你本机的绝对路径；生成后需要把 `MX_Include_Dirs` / `STM32_Drivers_Src` 改回 `${HAL_ROOT}/...`。
 
 ## 5. 当前状态与已知限制

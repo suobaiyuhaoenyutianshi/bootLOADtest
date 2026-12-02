@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STM32F103C8T6 双机 CAN OTA：架构、协议与代码设计</title>
+<style>
+:root{
+  --bg:#f5f5f1; --surface:#ffffff; --surface2:#eef2ee;
+  --ink:#17211f; --muted:#5c6a66; --rule:#d7ddd7;
+  --accent:#0f766e; --accent2:#b45309; --danger:#b91c1c;
+  --code-bg:#10201d; --code-ink:#dff3ec; --code-muted:#8fb3a8;
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  --sans:ui-sans-serif,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.72}
+.wrap{max-width:1060px;margin:0 auto;padding:0 24px}
+header.hero{padding:64px 0 40px;border-bottom:1px solid var(--rule)}
+.kicker{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:700}
+h1{font-size:40px;line-height:1.2;margin:14px 0 12px;letter-spacing:-.02em}
+.sub{font-size:18px;color:var(--muted);max-width:820px;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.chip{font-size:12px;padding:4px 10px;border:1px solid var(--rule);border-radius:999px;background:var(--surface);color:var(--muted)}
+nav.toc{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 20px;padding:28px 0;border-bottom:1px solid var(--rule)}
+nav.toc a{color:var(--ink);text-decoration:none;font-size:14px;padding:6px 0;border-bottom:1px dotted var(--rule)}
+nav.toc a:hover{color:var(--accent)}
+nav.toc .n{color:var(--accent);font-family:var(--mono);font-size:12px;margin-right:6px}
+main{padding:12px 0 80px}
+section{padding:44px 0;border-bottom:1px solid var(--rule)}
+section:last-child{border-bottom:0}
+.sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:18px}
+.sec-num{font-family:var(--mono);font-size:12px;color:var(--accent);letter-spacing:.08em;white-space:nowrap}
+h2{font-size:28px;line-height:1.3;margin:0;letter-spacing:-.01em}
+h3{font-size:20px;margin:32px 0 10px}
+h4{font-size:16px;margin:22px 0 8px;color:var(--accent)}
+p{margin:10px 0}
+ul,ol{margin:10px 0 10px 1.2em;padding:0}
+li{margin:4px 0}
+mark.key{background:none;color:var(--accent);font-weight:700}
+.muted{color:var(--muted)}
+.small{font-size:14px;color:var(--muted)}
+.table-wrap{overflow-x:auto;margin:16px 0}
+table{width:100%;border-collapse:collapse;font-size:14px;background:var(--surface);border:1px solid var(--rule)}
+th,td{padding:9px 11px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+th{background:var(--surface2);font-weight:700;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+code{font-family:var(--mono);font-size:.9em;background:#e8ede9;padding:1px 5px;border-radius:4px}
+pre{margin:14px 0;background:var(--code-bg);color:var(--code-ink);padding:18px 20px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.65}
+pre code{background:none;padding:0;color:inherit;font-size:inherit}
+pre .c{color:var(--code-muted)}
+.callout{border-left:4px solid var(--accent);background:var(--surface);padding:14px 18px;margin:18px 0}
+.callout.warn{border-left-color:var(--accent2)}
+.callout.danger{border-left-color:var(--danger)}
+.callout .label{display:block;font-weight:800;font-size:13px;letter-spacing:.04em;margin-bottom:6px;color:var(--accent)}
+.callout.warn .label{color:var(--accent2)}
+.callout.danger .label{color:var(--danger)}
+.formula{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:16px 18px;margin:16px 0;font-family:var(--mono);font-size:14px;line-height:1.9}
+.formula .hl{color:var(--accent);font-weight:700}
+.formula .warn{color:var(--accent2);font-weight:700}
+figure.diagram{margin:22px 0;background:var(--surface);border:1px solid var(--rule);border-radius:10px;padding:16px}
+figure.diagram svg{width:100%;height:auto;display:block}
+figcaption{font-size:13px;color:var(--muted);margin-top:10px}
+.svg-box{fill:#fff;stroke:#9fb3ab;stroke-width:1.5}
+.svg-state{fill:#e6f4f0;stroke:#0f766e;stroke-width:1.5}
+.svg-state2{fill:#fdf1df;stroke:#b45309;stroke-width:1.5}
+.svg-state3{fill:#eef2ee;stroke:#5c6a66;stroke-width:1.5}
+.svg-st{font:700 15px var(--sans);fill:#17211f}
+.svg-ss{font:12px var(--sans);fill:#5c6a66}
+.svg-lab{font:12px var(--mono);fill:#5c6a66}
+.svg-note{font:12px var(--sans);fill:#5c6a66}
+.svg-arr{fill:none;stroke:#5c6a66;stroke-width:1.8}
+.step-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:16px 0}
+.step{background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:14px}
+.step b{color:var(--accent)}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:4px;background:#e6f4f0;color:var(--accent);margin-right:4px}
+footer{padding:36px 0 60px;color:var(--muted);font-size:13px}
+footer a{color:var(--accent)}
+@media (max-width:640px){h1{font-size:30px}h2{font-size:23px}.wrap{padding:0 16px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="kicker">STM32F103C8T6 · Dual-MCU OTA · Architecture Notes</div>
+  <h1>双 C8T6 的 CAN OTA：上位机与接收端代码架构</h1>
+  <p class="sub">PC 通过 UART 把 bin 交给 C8T6 #1；#1 先完整存进自己的 Flash staging，收完并校验通过后，再通过 CAN 发给 C8T6 #2；#2 用 W25Q32 做 A/B 备份，校验后搬到内部 Flash 运行，失败可回滚。</p>
+  <div class="chips">
+    <span class="chip">Host: C8T6, 64 KB Flash / 20 KB RAM</span>
+    <span class="chip">Target: C8T6 + W25Q32 4 MB</span>
+    <span class="chip">UART 115200 8N1</span>
+    <span class="chip">CAN 500 kbps, classic 8 B</span>
+    <span class="chip">Store-then-send</span>
+  </div>
+</header>
+
+<nav class="toc">
+  <a href="#constraints"><span class="n">01</span>需求与硬约束</a>
+  <a href="#topology"><span class="n">02</span>总体链路</a>
+  <a href="#memory"><span class="n">03</span>Flash / RAM 分区</a>
+  <a href="#modules"><span class="n">04</span>模块划分与接口</a>
+  <a href="#uart"><span class="n">05</span>PC → Host：UART 协议</a>
+  <a href="#can"><span class="n">06</span>Host → Target：CAN 协议</a>
+  <a href="#host-fsm"><span class="n">07</span>Host 状态机与代码</a>
+  <a href="#target-fsm"><span class="n">08</span>Target 状态机与代码</a>
+  <a href="#code"><span class="n">09</span>关键代码逐段说明</a>
+  <a href="#github"><span class="n">10</span>GitHub 参考</a>
+  <a href="#bringup"><span class="n">11</span>上电与测试顺序</a>
+  <a href="#faq"><span class="n">12</span>FAQ 与术语</a>
+</nav>
+
+<main>
+
+<!-- ================= 01 ================= -->
+<section id="constraints">
+  <div class="sec-head"><span class="sec-num">01 / CONSTRAINTS</span><h2>先把硬约束钉死，否则代码一定返工</h2></div>
+
+  <p>这套方案的核心不是“CAN 怎么发”，而是 <mark class="key">C8T6 #1 的 64 KB Flash 怎么同时放 Bootloader、Host App 和 #2 的 bin</mark>。先把预算算清楚，再谈模块。</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>资源</th><th>C8T6 #1（上位机）</th><th>C8T6 #2（接收端）</th></tr></thead>
+      <tbody>
+        <tr><td>内部 Flash</td><td>64 KB（1 KB/页）</td><td>64 KB（1 KB/页）</td></tr>
+        <tr><td>内部 RAM</td><td>20 KB</td><td>20 KB</td></tr>
+        <tr><td>外部 Flash</td><td>无</td><td>W25Q32，4 MB（4 KB/扇区）</td></tr>
+        <tr><td>升级入口</td><td>PC → UART1（PA9/PA10）</td><td>CAN1（PA11/PA12）</td></tr>
+        <tr><td>下游链路</td><td>CAN1，500 kbps</td><td>—</td></tr>
+        <tr><td>自身 Bootloader</td><td>有，PC 可升级 #1 自己</td><td>有，CAN 升级 #2 自己</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout danger">
+    <span class="label">最关键的一条：staging 决定目标 bin 上限</span>
+    <p>#1 没有外部 Flash，只有内部 64 KB。Bootloader + Host App 必须先扣掉，剩下的才是 staging。#1 的 staging 只有 <b>35 KB</b>，所以 <b>#2 的 app.bin 实际大小必须 ≤ 35 KB</b>。超过 35 KB，这套“先存后发”就不成立，只能给 #1 加 W25Q32、改成边收边转，或换 Flash 更大的上位机。</p>
+  </div>
+
+  <h3>本设计选定的预算</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>区域（#1）</th><th>大小</th><th>地址</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>Host Bootloader</td><td>12 KB</td><td><code>0x08000000–0x08002FFF</code></td><td>只负责升级 #1 自己，UART</td></tr>
+        <tr><td>Host App</td><td>16 KB</td><td><code>0x08003000–0x08006FFF</code></td><td>UART 收包、写 staging、CAN 发送</td></tr>
+        <tr><td>Staging（#2 bin）</td><td>35 KB</td><td><code>0x08007000–0x0800FBFF</code></td><td>完整存 #2 的 bin，收完再发 CAN</td></tr>
+        <tr><td>Staging Meta</td><td>1 KB</td><td><code>0x0800FC00–0x0800FFFF</code></td><td>长度、CRC32、状态、尝试次数</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="small">Host App 16 KB 的前提是：只做 UART + staging + CAN + 状态机，不带 FreeRTOS、不带文件系统、日志从简。如果编译超过 16 KB，优先压缩日志和 HAL 模块，不要把 staging 再缩小。</p>
+
+  <h3>三条不可违背的规则</h3>
+  <ol>
+    <li><b>Host Bootloader 只升级 #1 自己。</b>它不认识 #2 的 bin，也不应该把 #2 的 bin 写进 #1 的 App 区。</li>
+    <li><b>Host App 不能擦除自己正在执行的页。</b>staging 必须是独立分区，按 1 KB 页对齐。</li>
+    <li><b>Target App 从内部 Flash 运行。</b>C8T6 不能从 SPI Flash 直接取指；W25Q32 只做镜像存放、备份和回滚。</li>
+  </ol>
+</section>
+
+<!-- ================= 02 ================= -->
+<section id="topology">
+  <div class="sec-head"><span class="sec-num">02 / TOPOLOGY</span><h2>两个 C8T6 各自负责什么</h2></div>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 1000 360" role="img" aria-label="双 C8T6 CAN OTA 总体链路">
+      <defs>
+        <marker id="a1" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+          <path d="M1 1 L7 4 L1 7 Z" fill="#5c6a66"/>
+        </marker>
+      </defs>
+
+      <rect class="svg-box" x="24" y="132" width="150" height="76" rx="8"/>
+      <text class="svg-st" x="99" y="161" text-anchor="middle">PC</text>
+      <text class="svg-ss" x="99" y="181" text-anchor="middle">app.bin + 上位机工具</text>
+
+      <rect class="svg-state2" x="242" y="70" width="250" height="200" rx="10"/>
+      <text class="svg-st" x="367" y="98" text-anchor="middle">C8T6 #1 上位机</text>
+      <text class="svg-ss" x="367" y="120" text-anchor="middle">Boot 12 KB @ 0x08000000</text>
+      <text class="svg-ss" x="367" y="140" text-anchor="middle">Host App 16 KB @ 0x08003000</text>
+      <text class="svg-ss" x="367" y="160" text-anchor="middle">Staging 35 KB @ 0x08007000</text>
+      <text class="svg-ss" x="367" y="180" text-anchor="middle">Meta 1 KB @ 0x0800FC00</text>
+      <text class="svg-ss" x="367" y="206" text-anchor="middle">UART 收 → 存 staging</text>
+      <text class="svg-ss" x="367" y="226" text-anchor="middle">staging 完整 → CAN 发</text>
+      <text class="svg-ss" x="367" y="246" text-anchor="middle">自身 Bootloader 只管 #1</text>
+
+      <rect class="svg-state" x="642" y="55" width="240" height="170" rx="10"/>
+      <text class="svg-st" x="762" y="83" text-anchor="middle">C8T6 #2 接收端</text>
+      <text class="svg-ss" x="762" y="105" text-anchor="middle">Boot 20 KB @ 0x08000000</text>
+      <text class="svg-ss" x="762" y="125" text-anchor="middle">App 44 KB @ 0x08005000</text>
+      <text class="svg-ss" x="762" y="145" text-anchor="middle">CAN 收 → W25Q32 Slot B</text>
+      <text class="svg-ss" x="762" y="165" text-anchor="middle">校验 → 搬内部 Flash</text>
+      <text class="svg-ss" x="762" y="185" text-anchor="middle">失败 → Slot A 回滚</text>
+
+      <rect class="svg-state3" x="672" y="270" width="180" height="62" rx="8"/>
+      <text class="svg-st" x="762" y="294" text-anchor="middle">W25Q32 4 MB</text>
+      <text class="svg-ss" x="762" y="314" text-anchor="middle">Slot A / Slot B / Meta</text>
+
+      <path class="svg-arr" d="M174 170 H242" marker-end="url(#a1)"/>
+      <text class="svg-lab" x="180" y="160">UART 115200</text>
+
+      <path class="svg-arr" d="M492 170 H642" marker-end="url(#a1)"/>
+      <text class="svg-lab" x="514" y="160">CAN 500k · 8 B 帧</text>
+
+      <path class="svg-arr" d="M762 270 V225" marker-end="url(#a1)"/>
+      <text class="svg-lab" x="772" y="250">SPI</text>
+
+      <text class="svg-note" x="24" y="340">#1 先完整接收并校验，再发 CAN；#2 先写外部 Flash，再搬内部 Flash。</text>
+    </svg>
+    <figcaption>图 1：总体链路。PC 只认识 #1；#1 通过 CAN 把 staging 里的 bin 转给 #2；#2 的 W25Q32 是备份/回滚区，不是运行区。</figcaption>
+  </figure>
+
+  <div class="step-grid">
+    <div class="step"><b>#1 Bootloader</b><p>上电等 3 秒；PC 发 START 就升级 #1 自己；否则跳 Host App。它不参与 #2 的升级。</p></div>
+    <div class="step"><b>#1 Host App</b><p>接收 PC 的 #2 bin，写入 staging；收完校验；再从 staging 读数据，按 5 B 切片发 CAN；处理 ACK/PING/重传。</p></div>
+    <div class="step"><b>#2 Bootloader</b><p>从 CAN 收包，写 W25Q32 Slot B；END 时校验 CRC32；搬内部 Flash；写 Meta；失败回滚 Slot A。</p></div>
+    <div class="step"><b>#2 App</b><p>正常业务程序，从内部 Flash 运行；不直接访问 W25Q32，升级由 Boot 完成。</p></div>
+  </div>
+</section>
+
+<!-- ================= 03 ================= -->
+<section id="memory">
+  <div class="sec-head"><span class="sec-num">03 / MEMORY</span><h2>Flash / RAM 分区：地址必须和链接脚本一致</h2></div>
+
+  <h3>#1 上位机：64 KB 怎么切</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>区域</th><th>起始</th><th>结束</th><th>大小</th><th>页数（1 KB）</th></tr></thead>
+      <tbody>
+        <tr><td>Host Bootloader</td><td><code>0x08000000</code></td><td><code>0x08002FFF</code></td><td>12 KB</td><td>12</td></tr>
+        <tr><td>Host App</td><td><code>0x08003000</code></td><td><code>0x08006FFF</code></td><td>16 KB</td><td>16</td></tr>
+        <tr><td>Staging</td><td><code>0x08007000</code></td><td><code>0x0800FBFF</code></td><td>35 KB</td><td>35</td></tr>
+        <tr><td>Staging Meta</td><td><code>0x0800FC00</code></td><td><code>0x0800FFFF</code></td><td>1 KB</td><td>1</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p>对应链接脚本：Host Boot 的 <code>FLASH ORIGIN = 0x08000000, LENGTH = 12K</code>；Host App 的 <code>ORIGIN = 0x08003000, LENGTH = 16K</code>。staging 不参与链接，只是运行时的绝对地址区间。</p>
+
+  <h3>#2 接收端：内部 Flash + 外部 W25Q32</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>区域</th><th>起始</th><th>大小</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>Target Bootloader</td><td><code>0x08000000</code></td><td>20 KB</td><td>CAN + SPI + W25Q32 + 搬运/回滚</td></tr>
+        <tr><td>Target App</td><td><code>0x08005000</code></td><td>44 KB</td><td>实际运行区；实际 bin 必须 ≤ 35 KB（受 #1 staging 限制）</td></tr>
+        <tr><td>W25Q32 Slot A</td><td><code>0x000000</code></td><td>64 KB</td><td>上一次确认可用的 App</td></tr>
+        <tr><td>W25Q32 Slot B</td><td><code>0x010000</code></td><td>64 KB</td><td>本次新 App</td></tr>
+        <tr><td>W25Q32 Meta</td><td><code>0x020000</code></td><td>4 KB</td><td>槽状态、长度、CRC32、尝试次数</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <span class="label">44 KB 是容量上限，不是本方案可传输上限</span>
+    <p>#2 内部 App 区有 44 KB，但 #1 的 staging 只有 35 KB。所以本方案能传的 #2 bin 最大是 <b>35 KB</b>。如果 #2 的 App 编译到 40 KB，必须先把 #1 的 staging 扩大（例如 Boot 8 KB + Host App 16 KB + staging 39 KB），或者给 #1 加外部 Flash。不要只看 #2 的 44 KB。</p>
+  </div>
+
+  <h3>#1 的 RAM 预算（20 KB）</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>用途</th><th>预算</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>UART 环形缓冲</td><td>4 KB</td><td>接收 PC 的突发数据，避免中断丢字节</td></tr>
+        <tr><td>CAN 环形缓冲</td><td>2 KB</td><td>8 帧 × 8 B × 多槽，处理 ACK/PING</td></tr>
+        <tr><td>staging 读窗口</td><td>2 KB</td><td>从 Flash 读 2 KB，再切 5 B 发 CAN</td></tr>
+        <tr><td>栈 + 全局 + HAL</td><td>约 8 KB</td><td>留给 HAL、main、状态机</td></tr>
+        <tr><td>合计</td><td>约 16 KB</td><td>20 KB 内留 4 KB 余量</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= 04 ================= -->
+<section id="modules">
+  <div class="sec-head"><span class="sec-num">04 / MODULES</span><h2>模块划分：谁负责收、谁负责存、谁负责发</h2></div>
+
+  <h3>#1 Host App 模块</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>模块</th><th>职责</th><th>关键接口</th></tr></thead>
+      <tbody>
+        <tr><td><code>host_config.h</code></td><td>Flash 地址、staging 大小、CAN ID、超时、窗口参数</td><td>宏定义，不产生代码</td></tr>
+        <tr><td><code>host_uart.c/.h</code></td><td>USART1 初始化、中断只收字节、环形缓冲、非阻塞取帧</td><td><code>HostUart_Init()</code>、<code>HostUart_Poll(HostFrame *f)</code></td></tr>
+        <tr><td><code>host_proto.c/.h</code></td><td>CRC16/CRC32、UART 帧编码/解码、CAN 帧编码</td><td><code>HostProto_Crc16()</code>、<code>HostProto_Parse()</code></td></tr>
+        <tr><td><code>host_staging.c/.h</code></td><td>擦除 staging、按页写、读回校验、Meta 状态</td><td><code>HostStaging_Begin()</code>、<code>Write()</code>、<code>Verify()</code></td></tr>
+        <tr><td><code>host_can.c/.h</code></td><td>bxCAN 初始化、500 kbps 位定时、发送/接收邮箱、ACK 解析</td><td><code>HostCan_Init()</code>、<code>SendFrame()</code>、<code>PollAck()</code></td></tr>
+        <tr><td><code>host_ota.c/.h</code></td><td>总状态机：UART 收 → staging 校验 → CAN START/DATA/END</td><td><code>HostOta_Poll()</code></td></tr>
+        <tr><td><code>main.c</code></td><td>时钟、初始化、主循环</td><td><code>while (1) HostOta_Poll();</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>#2 Target Bootloader 模块</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>模块</th><th>职责</th><th>关键接口</th></tr></thead>
+      <tbody>
+        <tr><td><code>target_config.h</code></td><td>内部 Flash 地址、W25Q32 槽地址、CAN ID、超时</td><td>宏定义</td></tr>
+        <tr><td><code>target_can.c/.h</code></td><td>CAN 初始化、过滤器、接收中断、发送 ACK</td><td><code>TargetCan_Init()</code>、<code>PollFrame()</code>、<code>SendAck()</code></td></tr>
+        <tr><td><code>target_proto.c/.h</code></td><td>CRC16/CRC32、8 B 数据场拆装、状态码</td><td><code>TargetProto_Parse()</code></td></tr>
+        <tr><td><code>w25q32.c/.h</code></td><td>SPI1 初始化、读 ID、扇区擦除、页写、读回</td><td><code>W25Q32_Init()</code>、<code>Write()</code>、<code>Read()</code></td></tr>
+        <tr><td><code>target_store.c/.h</code></td><td>Slot A/B 管理、Meta 状态、槽切换</td><td><code>Store_BeginSlotB()</code>、<code>Store_VerifySlot()</code></td></tr>
+        <tr><td><code>target_flash.c/.h</code></td><td>内部 Flash 擦除/半字写、W25Q32 → 内部搬运</td><td><code>TargetFlash_CopyFromW25()</code></td></tr>
+        <tr><td><code>target_ota.c/.h</code></td><td>总状态机：收包 → W25 写 → 校验 → 搬运 → 跳转/回滚</td><td><code>TargetOta_Poll()</code></td></tr>
+        <tr><td><code>main.c</code></td><td>时钟、初始化、Boot 检查、主循环</td><td><code>Boot_CheckAndJump()</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout">
+    <span class="label">数据流只走一条线</span>
+    <p><code>UART IRQ → ring → parser → staging → CAN sender → CAN IRQ → target parser → W25Q32 → internal Flash</code>。不要在中途再加“第二套缓存/第二套 CRC”，否则两边的长度、序号、CRC 很容易对不上。</p>
+  </div>
+</section>
+
+<!-- ================= 05 ================= -->
+<section id="uart">
+  <div class="sec-head"><span class="sec-num">05 / UART</span><h2>PC → #1：UART 协议与 staging 写入</h2></div>
+
+  <p>PC 与 #1 之间沿用现有 UART 帧格式，只把“写 App 区”改成“写 staging”：</p>
+
+  <div class="formula">
+    AA 55 | CMD(1) | LEN(2, LE) | PAYLOAD | CRC16(2, LE)<br><br>
+    START : payload = app_len(4)          → #1 擦 staging、写 Meta UPDATING<br>
+    DATA  : payload = seq(2) + data(≤256) → #1 写 staging，每 8 帧回 ACK<br>
+    END   : payload = crc32(4)            → #1 校验长度/CRC32，写 Meta VALID<br>
+    ACK   : payload = status(1) + next_seq(2)
+  </div>
+
+  <h3>命令与状态</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>CMD</th><th>值</th><th>方向</th><th>作用</th></tr></thead>
+      <tbody>
+        <tr><td>START</td><td><code>0x01</code></td><td>PC → #1</td><td>声明 #2 bin 长度；超过 35 KB 直接回 <code>LEN</code> 错误</td></tr>
+        <tr><td>DATA</td><td><code>0x02</code></td><td>PC → #1</td><td>seq + 最多 256 B；写 staging</td></tr>
+        <tr><td>END</td><td><code>0x03</code></td><td>PC → #1</td><td>校验总长度 + CRC32；通过后 staging 可用</td></tr>
+        <tr><td>ABORT</td><td><code>0x04</code></td><td>PC → #1</td><td>放弃本次接收；staging 标记无效</td></tr>
+        <tr><td>PING</td><td><code>0x05</code></td><td>PC → #1</td><td>查询 #1 期望的 seq，用于 ACK 丢失后重传</td></tr>
+        <tr><td>HOST_BOOT</td><td><code>0x06</code></td><td>PC → #1 Host App</td><td>写 BKP 标志后复位，让 #1 Bootloader 接管</td></tr>
+        <tr><td>ACK</td><td><code>0x81</code></td><td>#1 → PC</td><td><code>status + next_seq</code>；NACK 也用这条</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>#1 的两种 UART 模式：Bootloader 和 Host App 都收 START</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>当前运行</th><th>收到 START 后写哪里</th><th>怎么进入</th></tr></thead>
+      <tbody>
+        <tr><td>#1 Bootloader</td><td>写 #1 自己的 App 区（<code>0x08003000</code>）</td><td>上电后 3 秒内；或 Host App 写 BKP 标志后复位</td></tr>
+        <tr><td>#1 Host App</td><td>写 #2 的 staging（<code>0x08007000</code>）</td><td>Bootloader 超时跳转后正常运行时</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>PC 工具必须知道自己当前在升级谁：升级 #1 时先复位 #1，让 Bootloader 的 3 秒窗口接包；升级 #2 时让 #1 正常运行 Host App，再发 START。Host App 可以支持一条 <code>CMD_HOST_BOOT(0x06)</code>：收到后写 <code>BKP_DR1 = 0xB007</code>，软复位，让 Bootloader 接管。</p>
+  <pre><code><span class="c">/* Host App 收到“升级 #1”命令：只写标志 + 复位，不自己擦 App。 */</span>
+if (frame.cmd == CMD_HOST_BOOT) {
+    BKP_WriteBackupRegister(BKP_DR1, 0xB007u);
+    NVIC_SystemReset();          <span class="c">/* 复位后由 #1 Bootloader 处理 UART */</span>
+}</code></pre>
+
+  <h3>#1 的 UART 接收代码（非阻塞）</h3>
+  <pre><code><span class="c">/* host_uart.c：中断只做一件事——把字节塞进环形缓冲。 */</span>
+void USART1_IRQHandler(void)
+{
+    if (USART1-&gt;SR &amp; USART_SR_RXNE) {
+        uint8_t b = (uint8_t)USART1-&gt;DR;
+        <span class="c">/* 环形缓冲满时丢弃新字节，并置 overflow 标志；</span>
+<span class="c">           不要在中断里擦 Flash、不要等 ACK。 */</span>
+        HostRing_Push(&amp;s_uart_ring, b);
+    }
+}
+
+<span class="c">/* 主循环调用：从环形缓冲里解析一帧，没完整帧就返回 false。</span>
+<span class="c">   解析器自己维护状态，不阻塞、不 delay。 */</span>
+bool HostUart_Poll(HostFrame *out)
+{
+    uint8_t b;
+    while (HostRing_Pop(&amp;s_uart_ring, &amp;b)) {
+        switch (s_parse_state) {
+        case WAIT_SOF0:
+            if (b == 0xAA) s_parse_state = WAIT_SOF1;
+            break;
+        case WAIT_SOF1:
+            s_parse_state = (b == 0x55) ? WAIT_CMD : WAIT_SOF0;
+            break;
+        case WAIT_CMD:
+            s_frame.cmd = b;
+            s_frame.len = 0;
+            s_parse_state = WAIT_LEN_L;
+            break;
+        case WAIT_LEN_L:
+            s_frame.len = b;
+            s_parse_state = WAIT_LEN_H;
+            break;
+        case WAIT_LEN_H:
+            s_frame.len |= (uint16_t)b &lt;&lt; 8;
+            if (s_frame.len &gt; HOST_MAX_PAYLOAD) {
+                s_parse_state = WAIT_SOF0;      <span class="c">/* 长度非法，重新找帧头 */</span>
+            } else {
+                s_frame.pos = 0;
+                s_parse_state = s_frame.len ? WAIT_PAYLOAD : WAIT_CRC_L;
+            }
+            break;
+        case WAIT_PAYLOAD:
+            s_frame.payload[s_frame.pos++] = b;
+            if (s_frame.pos == s_frame.len) s_parse_state = WAIT_CRC_L;
+            break;
+        case WAIT_CRC_L:
+            s_frame.crc = b;
+            s_parse_state = WAIT_CRC_H;
+            break;
+        case WAIT_CRC_H:
+            s_frame.crc |= (uint16_t)b &lt;&lt; 8;
+            if (HostProto_Crc16Frame(&amp;s_frame) == s_frame.crc) {
+                *out = s_frame;
+                s_parse_state = WAIT_SOF0;
+                return true;                    <span class="c">/* 只返回一帧，主循环继续跑 */</span>
+            }
+            s_parse_state = WAIT_SOF0;
+            break;
+        }
+    }
+    return false;
+}</code></pre>
+
+  <div class="callout warn">
+    <span class="label">为什么不能在中断里直接写 Flash</span>
+    <p>F103 擦一页要 20–40 ms。如果在 USART 中断里擦 staging，UART 后续字节全部丢；如果关中断等擦除，CAN 也会丢。正确做法：中断只收字节，主循环解析；写 Flash 放在 <code>HostOta_Poll()</code> 里，按页写，写一页最多阻塞几十毫秒，但此时 UART 有 4 KB 环形缓冲兜底。</p>
+  </div>
+
+  <h3>#1 写 staging 的代码</h3>
+  <pre><code><span class="c">/* host_staging.c：staging 是 35 KB 的独立区间，按 1 KB 页写。 */</span>
+#define STAGING_BASE   0x08007000u
+#define STAGING_SIZE   (35u * 1024u)
+#define STAGING_PAGE   1024u
+
+static uint32_t s_write_off;     <span class="c">/* 当前写入偏移 */</span>
+static uint32_t s_expected_len;  <span class="c">/* START 声明的长度 */</span>
+static uint32_t s_crc;           <span class="c">/* 边写边算的 CRC32 */</span>
+
+bool HostStaging_Begin(uint32_t app_len)
+{
+    if (app_len == 0u || app_len &gt; STAGING_SIZE) return false;
+    if (!HostFlash_EraseRange(STAGING_BASE, app_len)) return false;
+    s_write_off = 0u;
+    s_expected_len = app_len;
+    s_crc = 0xFFFFFFFFu;
+    HostMeta_WriteUPDATING(app_len);
+    return true;
+}
+
+bool HostStaging_Write(uint32_t offset, const uint8_t *data, uint32_t len)
+{
+    <span class="c">/* offset 必须连续；跨页时由 HostFlash_Write 内部按页处理。 */</span>
+    if (offset != s_write_off) return false;
+    if (offset + len &gt; s_expected_len) return false;
+    if (!HostFlash_Write(STAGING_BASE + offset, data, len)) return false;
+    s_crc = HostProto_Crc32Update(s_crc, data, len);
+    s_write_off += len;
+    return true;
+}
+
+bool HostStaging_Verify(uint32_t app_len, uint32_t app_crc)
+{
+    if (app_len != s_expected_len) return false;
+    if (s_write_off != app_len) return false;
+    if (HostProto_Crc32Finish(s_crc) != app_crc) return false;
+    HostMeta_WriteValid(app_len, app_crc);
+    return true;
+}</code></pre>
+</section>
+
+<!-- ================= 06 ================= -->
+<section id="can">
+  <div class="sec-head"><span class="sec-num">06 / CAN</span><h2>#1 → #2：CAN 8 字节数据场与 5 B 切片</h2></div>
+
+  <p>CAN 经典帧的数据场最多 8 B。扣掉 <code>CMD(1)</code> 和 <code>seq(2)</code>，每帧只能带 <b>5 B</b> 用户数据。START/END 的 payload 只有 4 B，后面补 0 到 8 B。</p>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>命令</th><th>byte0</th><th>byte1</th><th>byte2</th><th>byte3</th><th>byte4</th><th>byte5</th><th>byte6</th><th>byte7</th></tr></thead>
+      <tbody>
+        <tr><td>START</td><td><code>0x01</code></td><td colspan="4">app_len，小端 4 B</td><td>0</td><td>0</td><td>0</td></tr>
+        <tr><td>DATA</td><td><code>0x02</code></td><td colspan="2">seq，小端 2 B</td><td colspan="5">data[0..4]</td></tr>
+        <tr><td>END</td><td><code>0x03</code></td><td colspan="4">crc32，小端 4 B</td><td>0</td><td>0</td><td>0</td></tr>
+        <tr><td>ACK</td><td><code>0x81</code></td><td>status</td><td colspan="2">next_seq，小端 2 B</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>位定时（APB1 = 36 MHz）</h3>
+  <div class="formula">
+    500 kbps：PSC=9，BS1=5，BS2=2<br>
+    36 MHz / 9 / (1 + 5 + 2) = <span class="hl">0.5 Mbps</span><br><br>
+    1 Mbps  ：PSC=4，BS1=5，BS2=3<br>
+    36 MHz / 4 / (1 + 5 + 3) = <span class="hl">1 Mbps</span>
+  </div>
+
+  <h3>为什么“存了整包”还要重打包</h3>
+  <p>因为 UART 的 256 B 和 CAN 的 5 B 不是同一种切片。staging 是一个连续数组，CAN 的 <code>down_seq</code> 直接按字节偏移算：</p>
+  <div class="formula">
+    offset = down_seq × 5<br>
+    1 帧 256 B → ceil(256 / 5) = <span class="hl">52 个 CAN 帧</span><br>
+    2 KB 窗口 → ceil(2048 / 5) = <span class="hl">410 个 CAN 帧</span><br>
+    ACK 每 8 帧一次 → 410 / 8 = <span class="warn">51.25 个下游窗口</span>
+  </div>
+
+  <p>#1 每次从 staging 读 2 KB 到 RAM，按 5 B 切片发 410 帧；#2 每 8 帧回一次 ACK；#1 聚合到 410 帧全部确认，再读下一个 2 KB。这样 RAM 只需要 2 KB 窗口，不需要把 35 KB 全部读进 RAM。</p>
+
+  <div class="callout">
+    <span class="label">CAN 的硬件 ACK 不是应用 ACK</span>
+    <p>CAN 控制器会自动在 ACK 槽回显性位，表示“至少一个节点收到了这一帧”。它不表示 #2 已经写进 W25Q32。应用层的 <code>0x81 ACK</code> 才是“我已经处理到 next_seq”。两者都要有，不能互相替代。</p>
+  </div>
+
+  <h3>#1 发送一个窗口的代码</h3>
+  <pre><code><span class="c">/* host_can.c：把一个 2 KB 窗口拆成 410 个 CAN 帧。</span>
+<span class="c">   返回 true 表示窗口全部被 #2 应用层 ACK。 */</span>
+bool HostCan_SendWindow(const uint8_t *buf, uint32_t len, uint16_t *down_seq)
+{
+    uint32_t off = 0u;
+    uint8_t since_ack = 0u;
+    uint16_t window_start = *down_seq;
+
+    while (off &lt; len) {
+        uint8_t frame[8] = {0};
+        uint8_t n = (uint8_t)((len - off &gt; 5u) ? 5u : (len - off));
+
+        frame[0] = CAN_CMD_DATA;
+        frame[1] = (uint8_t)(*down_seq &amp; 0xFFu);
+        frame[2] = (uint8_t)(*down_seq &gt;&gt; 8);
+        memcpy(&amp;frame[3], buf + off, n);
+
+        if (!HostCan_SendRaw(frame, 8u)) return false;   <span class="c">/* 邮箱满/总线错 */</span>
+        off += n;
+        (*down_seq)++;
+
+        <span class="c">/* 每 8 帧等一次应用 ACK；ACK 里带 next_seq。</span>
+<span class="c">           如果 #2 回 NACK，就从 next_seq 对应的 offset 重发。 */</span>
+        <span class="c">/* 用“本窗口内已发帧数”计数，不用 seq % 8；</span>
+<span class="c">           否则窗口不是从 0 开始时，ACK 会错位。 */</span>
+        if (++since_ack &gt;= HOST_ACK_EVERY) {
+            uint16_t next;
+            uint8_t status;
+            since_ack = 0u;
+            if (!HostCan_WaitAck(&amp;status, &amp;next, HOST_CAN_ACK_TIMEOUT_MS))
+                return false;
+            if (status != CAN_STATUS_OK) {
+                <span class="c">/* next 是 #2 期望的下一帧；必须在当前窗口内，</span>
+<span class="c">                   否则让上层重发整个窗口。 */</span>
+                if (next &lt; window_start || next &gt; *down_seq) return false;
+                *down_seq = next;
+                off = (uint32_t)(next - window_start) * 5u;
+            }
+        }
+    }
+    return true;
+}</code></pre>
+</section>
+
+<!-- ================= 07 ================= -->
+<section id="host-fsm">
+  <div class="sec-head"><span class="sec-num">07 / HOST FSM</span><h2>#1 的状态机：先收完，再发 CAN</h2></div>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 980 300" role="img" aria-label="Host 状态机">
+      <defs>
+        <marker id="a2" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+          <path d="M1 1 L7 4 L1 7 Z" fill="#5c6a66"/>
+        </marker>
+      </defs>
+      <rect class="svg-box" x="20" y="110" width="120" height="56" rx="8"/>
+      <text class="svg-st" x="80" y="143" text-anchor="middle">H_IDLE</text>
+
+      <rect class="svg-state2" x="180" y="110" width="150" height="56" rx="8"/>
+      <text class="svg-st" x="255" y="136" text-anchor="middle">H_UART_RX</text>
+      <text class="svg-ss" x="255" y="154" text-anchor="middle">写 staging</text>
+
+      <rect class="svg-state2" x="370" y="110" width="150" height="56" rx="8"/>
+      <text class="svg-st" x="445" y="136" text-anchor="middle">H_VERIFY</text>
+      <text class="svg-ss" x="445" y="154" text-anchor="middle">长度 + CRC32</text>
+
+      <rect class="svg-state" x="560" y="30" width="150" height="56" rx="8"/>
+      <text class="svg-st" x="635" y="56" text-anchor="middle">H_CAN_START</text>
+      <text class="svg-ss" x="635" y="74" text-anchor="middle">发 START</text>
+
+      <rect class="svg-state" x="560" y="110" width="150" height="56" rx="8"/>
+      <text class="svg-st" x="635" y="136" text-anchor="middle">H_CAN_DATA</text>
+      <text class="svg-ss" x="635" y="154" text-anchor="middle">2 KB 窗口</text>
+
+      <rect class="svg-state" x="560" y="190" width="150" height="56" rx="8"/>
+      <text class="svg-st" x="635" y="216" text-anchor="middle">H_CAN_END</text>
+      <text class="svg-ss" x="635" y="234" text-anchor="middle">发 CRC32</text>
+
+      <rect class="svg-box" x="780" y="110" width="150" height="56" rx="8"/>
+      <text class="svg-st" x="855" y="143" text-anchor="middle">H_DONE</text>
+
+      <path class="svg-arr" d="M140 138 H180" marker-end="url(#a2)"/>
+      <path class="svg-arr" d="M330 138 H370" marker-end="url(#a2)"/>
+      <text class="svg-lab" x="334" y="128">END</text>
+
+      <path class="svg-arr" d="M520 138 H560" marker-end="url(#a2)"/>
+      <text class="svg-lab" x="522" y="128">校验通过</text>
+
+      <path class="svg-arr" d="M635 86 V110" marker-end="url(#a2)"/>
+      <text class="svg-lab" x="645" y="104">ACK</text>
+
+      <path class="svg-arr" d="M635 166 V190" marker-end="url(#a2)"/>
+      <text class="svg-lab" x="645" y="184">全部数据</text>
+
+      <path class="svg-arr" d="M710 138 H780" marker-end="url(#a2)"/>
+      <text class="svg-lab" x="716" y="128">END ACK</text>
+
+      <text class="svg-note" x="20" y="280">UART 阶段只写 staging；CAN 阶段只读 staging。两个阶段用同一个状态机串起来，但互不阻塞。</text>
+    </svg>
+    <figcaption>图 2：#1 先完成 UART 接收与 CRC32 校验，再进入 CAN 发送。CAN 失败只重发 staging，不需要 PC 参与。</figcaption>
+  </figure>
+
+  <pre><code><span class="c">/* host_ota.c：主循环状态机。所有函数都必须是非阻塞或短阻塞。 */</span>
+typedef enum {
+    H_IDLE = 0,
+    H_UART_RX,
+    H_VERIFY,
+    H_CAN_START,
+    H_CAN_DATA,
+    H_CAN_END,
+    H_DONE,
+    H_ERROR
+} HostState;
+
+static HostState s_state = H_IDLE;
+
+void HostOta_Poll(void)
+{
+    HostFrame f;
+
+    switch (s_state) {
+    case H_IDLE:
+        <span class="c">/* Host App 启动时，如果 staging 已经是 VALID，</span>
+<span class="c">           可以直接从 H_CAN_START 开始，不必等 PC。 */</span>
+        if (HostMeta_IsStagingValid())
+            s_state = H_CAN_START;
+        break;
+
+    case H_UART_RX:
+        if (HostUart_Poll(&amp;f)) {
+            if (HostOta_HandleUartFrame(&amp;f) == HOST_RX_END)
+                s_state = H_VERIFY;
+        }
+        break;
+
+    case H_VERIFY:
+        if (HostStaging_Verify(s_expected_len, s_expected_crc))
+            s_state = H_CAN_START;
+        else
+            s_state = H_ERROR;
+        break;
+
+    case H_CAN_START:
+        if (HostCan_SendStart(s_expected_len))
+            s_state = H_CAN_DATA;
+        else if (HostCan_Timeout())
+            s_state = H_ERROR;
+        break;
+
+    case H_CAN_DATA:
+        if (HostCan_SendAllWindows())       <span class="c">/* 内部按 2 KB 窗口 + ACK 重试 */</span>
+            s_state = H_CAN_END;
+        else if (HostCan_Timeout())
+            s_state = H_ERROR;
+        break;
+
+    case H_CAN_END:
+        if (HostCan_SendEnd(s_expected_crc))
+            s_state = H_DONE;
+        else if (HostCan_Timeout())
+            s_state = H_ERROR;
+        break;
+
+    case H_DONE:
+    case H_ERROR:
+        break;
+    }
+}</code></pre>
+
+  <div class="callout">
+    <span class="label">#1 什么时候 ACK PC</span>
+    <p>PC 的 DATA ACK 只代表“这 8 帧已经写进 #1 的 staging”，不代表 #2 升级成功。PC 发完 END、#1 校验 staging 通过后，就可以给 PC 回“接收完成”；后续 CAN 阶段由 #1 自己重试。这样 PC 不需要一直等到 #2 升级完。</p>
+  </div>
+</section>
+
+<!-- ================= 08 ================= -->
+<section id="target-fsm">
+  <div class="sec-head"><span class="sec-num">08 / TARGET FSM</span><h2>#2 的状态机：先写外部，再搬内部</h2></div>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 1040 330" role="img" aria-label="Target 状态机">
+      <defs>
+        <marker id="a3" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+          <path d="M1 1 L7 4 L1 7 Z" fill="#5c6a66"/>
+        </marker>
+      </defs>
+      <rect class="svg-box" x="20" y="120" width="130" height="60" rx="8"/>
+      <text class="svg-st" x="85" y="146" text-anchor="middle">T_BOOT</text>
+      <text class="svg-ss" x="85" y="164" text-anchor="middle">读 Meta / 向量</text>
+
+      <rect class="svg-state" x="190" y="120" width="130" height="60" rx="8"/>
+      <text class="svg-st" x="255" y="146" text-anchor="middle">T_IDLE</text>
+      <text class="svg-ss" x="255" y="164" text-anchor="middle">等 START</text>
+
+      <rect class="svg-state" x="360" y="120" width="140" height="60" rx="8"/>
+      <text class="svg-st" x="430" y="146" text-anchor="middle">T_RECV</text>
+      <text class="svg-ss" x="430" y="164" text-anchor="middle">CAN DATA</text>
+
+      <rect class="svg-state2" x="540" y="120" width="150" height="60" rx="8"/>
+      <text class="svg-st" x="615" y="146" text-anchor="middle">T_W25_WRITE</text>
+      <text class="svg-ss" x="615" y="164" text-anchor="middle">写 Slot B</text>
+
+      <rect class="svg-state2" x="730" y="120" width="130" height="60" rx="8"/>
+      <text class="svg-st" x="795" y="146" text-anchor="middle">T_VERIFY</text>
+      <text class="svg-ss" x="795" y="164" text-anchor="middle">长度 + CRC32</text>
+
+      <rect class="svg-state" x="730" y="240" width="130" height="60" rx="8"/>
+      <text class="svg-st" x="795" y="266" text-anchor="middle">T_COPY</text>
+      <text class="svg-ss" x="795" y="284" text-anchor="middle">搬内部 Flash</text>
+
+      <rect class="svg-box" x="900" y="240" width="120" height="60" rx="8"/>
+      <text class="svg-st" x="960" y="266" text-anchor="middle">T_JUMP</text>
+      <text class="svg-ss" x="960" y="284" text-anchor="middle">跳 App</text>
+
+      <path class="svg-arr" d="M150 150 H190" marker-end="url(#a3)"/>
+      <text class="svg-lab" x="154" y="140">无有效 App</text>
+
+      <path class="svg-arr" d="M320 150 H360" marker-end="url(#a3)"/>
+      <text class="svg-lab" x="324" y="140">START</text>
+
+      <path class="svg-arr" d="M500 150 H540" marker-end="url(#a3)"/>
+      <text class="svg-lab" x="504" y="140">4 KB 满</text>
+
+      <path class="svg-arr" d="M690 150 H730" marker-end="url(#a3)"/>
+      <text class="svg-lab" x="694" y="140">END</text>
+
+      <path class="svg-arr" d="M795 180 V240" marker-end="url(#a3)"/>
+      <text class="svg-lab" x="805" y="214">校验通过</text>
+
+      <path class="svg-arr" d="M860 270 H900" marker-end="url(#a3)"/>
+      <text class="svg-lab" x="864" y="260">Meta VALID</text>
+
+      <text class="svg-note" x="20" y="315">任何一步失败：不写 Meta VALID；下次 Boot 从 Slot A 回滚。</text>
+    </svg>
+    <figcaption>图 3：#2 先写 W25Q32 Slot B，再校验，再搬内部 Flash；内部 Flash 校验通过后才写 Meta VALID 并跳转。</figcaption>
+  </figure>
+
+  <pre><code><span class="c">/* target_ota.c：CAN 收包状态机。 */</span>
+typedef enum {
+    T_BOOT = 0,
+    T_IDLE,
+    T_RECV,
+    T_W25_WRITE,
+    T_VERIFY,
+    T_COPY,
+    T_JUMP,
+    T_ERROR
+} TargetState;
+
+static TargetState s_state = T_BOOT;
+
+void TargetOta_Poll(void)
+{
+    CanFrame f;
+
+    switch (s_state) {
+    case T_BOOT:
+        <span class="c">/* 1. Meta VALID + 内部 App 向量/CRC 合法 → 直接跳。 */</span>
+        if (TargetBoot_AppIsValid() &amp;&amp; TargetMeta_IsValid()) {
+            s_state = T_JUMP;
+            break;
+        }
+        <span class="c">/* 2. 上次升级到一半：尝试从 Slot A 回滚。 */</span>
+        if (TargetMeta_IsUpdating()) {
+            if (TargetStore_RollbackFromSlotA())
+                s_state = T_JUMP;
+            else
+                s_state = T_ERROR;
+            break;
+        }
+        s_state = T_IDLE;
+        break;
+
+    case T_IDLE:
+        if (TargetCan_Poll(&amp;f) &amp;&amp; f.cmd == CAN_CMD_START) {
+            s_expected_len = f.app_len;
+            <span class="c">/* CRC32 由 END 帧给出；接收过程中只累计长度。 */</span>
+            s_written = 0u;
+            if (TargetStore_BeginSlotB(s_expected_len))
+                s_state = T_RECV;
+            else
+                s_state = T_ERROR;
+        }
+        break;
+
+    case T_RECV:
+        if (TargetCan_Poll(&amp;f)) {
+            if (f.cmd == CAN_CMD_DATA) {
+                if (!TargetStore_Buffer(f.seq, f.data, f.len))
+                    s_state = T_ERROR;
+                else if (TargetStore_BufferIsFull())
+                    s_state = T_W25_WRITE;
+            } else if (f.cmd == CAN_CMD_END) {
+                s_expected_crc = f.crc32;   <span class="c">/* END 里才是最终 CRC32 */</span>
+                s_state = T_VERIFY;
+            }
+        }
+        break;
+
+    case T_W25_WRITE:
+        if (TargetStore_FlushBuffer())
+            s_state = T_RECV;
+        else
+            s_state = T_ERROR;
+        break;
+
+    case T_VERIFY:
+        if (TargetStore_VerifySlotB(s_expected_len, s_expected_crc))
+            s_state = T_COPY;
+        else
+            s_state = T_ERROR;
+        break;
+
+    case T_COPY:
+        if (TargetFlash_CopyFromW25(W25_SLOT_B, TARGET_APP_BASE, s_expected_len) &amp;&amp;
+            TargetBoot_AppIsValid()) {
+            TargetMeta_WriteValid(s_expected_len, s_expected_crc);
+            s_state = T_JUMP;
+        } else {
+            TargetMeta_WriteRollback();
+            s_state = T_ERROR;
+        }
+        break;
+
+    case T_JUMP:
+        TargetBoot_JumpToApp();
+        break;
+
+    case T_ERROR:
+        <span class="c">/* 停在 Boot，等下一次 START；不要跳半截 App。 */</span>
+        break;
+    }
+}</code></pre>
+
+  <div class="callout warn">
+    <span class="label">END ACK 的时机</span>
+    <p>#2 收到 END 后，先校验 W25Q32 里的整包 CRC32；通过后搬内部 Flash、再校验内部向量和 CRC；全部通过才写 Meta VALID，并回 END ACK。这样 #1 收到 END ACK 时，可以认为 #2 已经具备可启动的 App。如果搬运失败，#2 回 <code>VERIFY</code> 错误，Meta 保持 UPDATING，下次回滚 Slot A。</p>
+  </div>
+</section>
+
+<!-- ================= 09 ================= -->
+<section id="code">
+  <div class="sec-head"><span class="sec-num">09 / CODE</span><h2>关键代码：搬运、回滚、Meta</h2></div>
+
+  <h3>#2 内部 Flash 搬运</h3>
+  <pre><code><span class="c">/* target_flash.c：W25Q32 → 内部 Flash。</span>
+<span class="c">   F103 只能按半字写，擦除按 1 KB 页。 */</span>
+bool TargetFlash_CopyFromW25(uint32_t w25_addr, uint32_t flash_addr, uint32_t len)
+{
+    uint8_t buf[256];
+    uint32_t off = 0u;
+
+    if (!TargetFlash_EraseRange(flash_addr, len))
+        return false;
+
+    while (off &lt; len) {
+        uint32_t n = (len - off &gt; sizeof(buf)) ? sizeof(buf) : (len - off);
+        if (!W25Q32_Read(w25_addr + off, buf, n))
+            return false;
+        if (!TargetFlash_Write(flash_addr + off, buf, n))
+            return false;
+        off += n;
+    }
+    return true;
+}
+
+<span class="c">/* 半字写入：最后 1 字节补 0xFF。 */</span>
+bool TargetFlash_Write(uint32_t addr, const uint8_t *data, uint32_t len)
+{
+    uint32_t i;
+    for (i = 0u; i &lt; len; i += 2u) {
+        uint16_t half = data[i];
+        half |= (i + 1u &lt; len) ? ((uint16_t)data[i + 1u] &lt;&lt; 8) : 0xFF00u;
+        if (!TargetFlash_ProgramHalf(addr + i, half))
+            return false;
+    }
+    return true;
+}</code></pre>
+
+  <h3>W25Q32 Slot 与 Meta</h3>
+  <pre><code><span class="c">/* target_store.c：Slot B 只在新包完整时标记有效。 */</span>
+typedef struct {
+    uint32_t magic;       <span class="c">/* 'W25M' */</span>
+    uint16_t version;
+    uint16_t state;       <span class="c">/* IDLE / UPDATING / VALID / ROLLBACK */</span>
+    uint32_t app_len;
+    uint32_t app_crc;
+    uint32_t active_slot; <span class="c">/* 0=Slot A, 1=Slot B */</span>
+    uint32_t boot_count;
+    uint32_t check;      <span class="c">/* 前面字段 XOR 自校验 */</span>
+} W25Meta;
+
+bool TargetStore_BeginSlotB(uint32_t app_len)
+{
+    if (app_len == 0u || app_len &gt; TARGET_APP_MAX) return false;
+
+    <span class="c">/* 1. 先擦 Slot B 的扇区；不要动 Slot A。 */</span>
+    if (!W25Q32_EraseRange(W25_SLOT_B, app_len)) return false;
+
+    <span class="c">/* 2. Meta 标记 UPDATING，掉电后知道要回滚。 */</span>
+    W25Meta m = {0};
+    m.magic = W25_META_MAGIC;
+    m.version = 1u;
+    m.state = W25_STATE_UPDATING;
+    m.app_len = app_len;
+    m.active_slot = 0u;
+    m.check = W25Meta_Checksum(&amp;m);
+    return W25Q32_WriteMeta(&amp;m);
+}</code></pre>
+
+  <h3>#1 的 staging Meta</h3>
+  <pre><code><span class="c">/* host_staging.c：staging 也有自己的 1 KB Meta 页。</span>
+<span class="c">   区分“收到了但没校验”和“完整可用”。 */</span>
+typedef struct {
+    uint32_t magic;       <span class="c">/* 'STG1' */</span>
+    uint32_t state;       <span class="c">/* 0=EMPTY, 1=UPDATING, 2=VALID */</span>
+    uint32_t app_len;
+    uint32_t app_crc;
+    uint32_t check;
+} HostStagingMeta;
+
+bool HostMeta_IsStagingValid(void)
+{
+    HostStagingMeta m;
+    if (!HostFlash_Read(HOST_META_BASE, &amp;m, sizeof(m))) return false;
+    if (m.magic != HOST_STAGING_MAGIC) return false;
+    if (m.state != HOST_STAGING_VALID) return false;
+    if (m.check != HostMeta_Checksum(&amp;m)) return false;
+    return true;
+}</code></pre>
+
+  <div class="callout">
+    <span class="label">Meta 为什么必须是独立页</span>
+    <p>F103 擦除最小单位是 1 KB。staging 数据可能只占 20 KB，但 Meta 要单独占一页，否则每次更新 Meta 都要擦掉数据页。Host 的 Meta 在 <code>0x0800FC00</code>，Target 的 Meta 在 W25Q32 的 <code>0x020000</code>，都不与数据混用。</p>
+  </div>
+</section>
+
+<!-- ================= 10 ================= -->
+<section id="github">
+  <div class="sec-head"><span class="sec-num">10 / GITHUB</span><h2>GitHub 参考：先看别人怎么划分，再写自己的</h2></div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>仓库</th><th>看什么</th><th>对应本设计</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><a href="https://github.com/Source-Robotics/stm32f103c-bootloader" target="_blank" rel="noopener">Source-Robotics/stm32f103c-bootloader</a></td>
+          <td>STM32F103CBT6 的 CAN + UART 现场升级 Bootloader；Boot 前 12 KB，App 从 <code>0x08003000</code> 开始；仓库含 CAN/UART 上位机工具。</td>
+          <td>#1/#2 的 Flash 分区、CAN/UART 双链路、上位机流程。是最接近的参考，优先读。</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/madprogrammer/stm32-can-bootloader" target="_blank" rel="noopener">madprogrammer/stm32-can-bootloader</a></td>
+          <td>CAN 8 B 数据场拆装、CAN 错误处理、Boot 跳转。</td>
+          <td><code>host_can.c</code>、<code>target_can.c</code> 的帧映射。</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/nimaltd/spif" target="_blank" rel="noopener">nimaltd/spif</a></td>
+          <td>W25Qxx 的 HAL 驱动：读 ID、扇区擦除、页写、读回。</td>
+          <td><code>w25q32.c</code>；Slot A/B 的擦写。</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/ayesim/CanBoot" target="_blank" rel="noopener">ayesim/CanBoot</a></td>
+          <td>Klipper 的 CanBoot：STM32F103 支持 CAN/UART 升级，Boot 尽量小，使用 Klipper 的 HAL。</td>
+          <td>Boot 体积控制、CAN/UART 共用升级入口。</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/mcu-tools/mcuboot" target="_blank" rel="noopener">mcu-tools/mcuboot</a></td>
+          <td>A/B 槽、试运行、确认、回滚、Meta 状态设计。</td>
+          <td>#2 的 Slot A/B 和 <code>boot_count</code>；不必照搬代码。</td>
+        </tr>
+        <tr>
+          <td><a href="https://github.com/STMicroelectronics/STM32CubeF1" target="_blank" rel="noopener">STMicroelectronics/STM32CubeF1</a></td>
+          <td>F1 的 CAN HAL 示例、Flash 编程、IAP 官方流程。</td>
+          <td><code>target_can.c</code>、<code>target_flash.c</code> 的 HAL 调用。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="callout warn">
+    <span class="label">许可证提醒</span>
+    <p>Source-Robotics 是 MIT；CanBoot 是 GPLv3；mcuboot 是 Apache-2.0。参考思路可以，不要把 GPL 代码直接粘进闭源产品。自己重写协议和状态机，只借鉴结构。</p>
+  </div>
+
+  <h3>建议阅读顺序</h3>
+  <ol>
+    <li>先看 Source-Robotics 的 README 和内存映射，确认 12 KB Boot、App 起始地址。</li>
+    <li>看它的 CAN/UART host tool 怎么发 START/DATA/END、怎么等 ACK。</li>
+    <li>看 madprogrammer 的 CAN 帧拆装，对照本设计的 5 B 切片。</li>
+    <li>看 nimaltd/spif 的 W25Q32 扇区/页操作。</li>
+    <li>最后看 mcuboot 的 A/B 状态，不要一开始就陷进它的抽象层。</li>
+  </ol>
+</section>
+
+<!-- ================= 11 ================= -->
+<section id="bringup">
+  <div class="sec-head"><span class="sec-num">11 / BRING-UP</span><h2>上电与测试顺序：不要一上来就整包升级</h2></div>
+
+  <div class="callout">
+    <span class="label">代码已经落盘的位置</span>
+    <p>完整工程在 <code>C:\flushbonading\bootloadtestC8t6</code>，包含四个固件：<code>host_boot</code>、<code>host_app</code>、<code>target_boot</code>、<code>target_app</code>。每个工程都有自己的 <code>linker/*.ld</code>、<code>Inc/</code>、<code>Src/</code>；公共 CRC/协议/日志在 <code>common/</code>。</p>
+    <p>构建命令：<code>cmake -S . -B build-ninja -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi.cmake</code>，然后 <code>cmake --build build-ninja -j 4</code>。</p>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>阶段</th><th>测什么</th><th>通过标准</th></tr></thead>
+      <tbody>
+        <tr><td>1. #1 UART</td><td>PC 发 1 帧 DATA，Host 回 ACK</td><td>串口助手能看到 <code>AA 55 81 ...</code></td></tr>
+        <tr><td>2. #1 staging</td><td>发 4 KB 测试数据，读回比对</td><td>CRC32 一致，Meta VALID</td></tr>
+        <tr><td>3. #1 CAN 回环</td><td>CAN 正常模式，自发自收（或分析仪）</td><td>ID/数据/位时序正确，无 Bus-Off</td></tr>
+        <tr><td>4. #2 W25Q32</td><td>读 JEDEC ID、擦 4 KB、写 256 B、读回</td><td>ID 正确，读写一致</td></tr>
+        <tr><td>5. #2 CAN</td><td>#1 发 START/DATA/END，观察 ACK</td><td>每 8 帧 ACK，NACK 能触发重发</td></tr>
+        <tr><td>6. #2 搬运</td><td>W25 Slot B → 内部 Flash</td><td>内部 CRC/向量正确，能跳 App</td></tr>
+        <tr><td>7. 端到端</td><td>PC 发真实 bin，断电/拔线测试</td><td>成功升级；失败能回滚 Slot A</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>必须做的故障注入</h3>
+  <ul>
+    <li>UART 中途拔线：staging 保持 UPDATING，下一次 START 重新擦写。</li>
+    <li>CAN 中途拔线：#1 从 staging 的 <code>down_seq</code> 重发，不需要 PC。</li>
+    <li>#2 写 W25 时断电：Slot B 标记未完成，Boot 回滚 Slot A。</li>
+    <li>#2 搬内部 Flash 时断电：Meta 保持 UPDATING，下次 Boot 重新搬或回滚。</li>
+    <li>App 启动后不喂狗/不确认：Boot 用 <code>boot_count</code> 判断，超次数回滚。</li>
+  </ul>
+</section>
+
+<!-- ================= 12 ================= -->
+<section id="faq">
+  <div class="sec-head"><span class="sec-num">12 / FAQ</span><h2>常见疑问</h2></div>
+
+  <h3>为什么不边收边转发？</h3>
+  <p>边收边转不需要 35 KB staging，但 #1 必须一直和 PC、CAN 同时在线，CAN 回退映射也更复杂。你选择“先存后发”，换来的是 #1 可以独立重试、PC 发完就能断开；代价是 staging 占 Flash，目标 bin 必须 ≤35 KB。</p>
+
+  <h3>#1 的 Bootloader 能不能顺便存 #2 的 bin？</h3>
+  <p>不建议。Bootloader 的职责是升级 #1 自己；把 #2 的 bin 写进 #1 的 App 区会覆盖 #1。staging 接收应该放在 Host App，或者 Bootloader 里一个明确的“转发模式”，并且只能写 staging 区。</p>
+
+  <h3>#2 有 W25Q32，为什么还要内部 Flash？</h3>
+  <p>C8T6 不能从 SPI Flash 直接取指。W25Q32 只能存镜像，运行时必须搬到内部 Flash。W25Q32 的价值是 A/B 备份、回滚、保存多个版本。</p>
+
+  <h3>#2 的 App 最大能多大？</h3>
+  <p>内部 App 区 44 KB，但 #1 staging 只有 35 KB，所以本方案实际可传上限是 <b>35 KB</b>。要传 44 KB，必须扩大 #1 staging（例如 Boot 8 KB + Host App 12 KB + staging 43 KB），或者给 #1 加外部 Flash。</p>
+
+  <h3>CAN 的 ACK 和应用的 ACK 有什么区别？</h3>
+  <p>CAN 硬件 ACK 只表示“至少一个节点收到了这一帧”，由控制器自动完成；应用 ACK 是 <code>0x81</code>，带 <code>status + next_seq</code>，表示“我已经处理到第几帧”。前者防位错误，后者防丢帧/写失败。</p>
+
+  <h3>CRC32 能防篡改吗？</h3>
+  <p>不能。CRC32 只能发现传输/存储的偶然错误，不能防恶意篡改。要防篡改，需要 SHA-256 + HMAC 或数字签名；C8T6 的 Flash/RAM 也更紧张，本设计暂不包含安全启动。</p>
+
+  <h3>术语</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>术语</th><th>含义</th></tr></thead>
+      <tbody>
+        <tr><td>staging</td><td>#1 内部 Flash 里专门存 #2 bin 的区域，不执行，只缓存</td></tr>
+        <tr><td>Slot A / Slot B</td><td>#2 的 W25Q32 里的两个镜像槽；A 是旧版本，B 是新版本</td></tr>
+        <tr><td>Meta</td><td>记录长度、CRC32、状态、尝试次数的小结构；不是文件系统</td></tr>
+        <tr><td>down_seq</td><td>CAN 侧的 5 B 序号；<code>offset = down_seq × 5</code></td></tr>
+        <tr><td>store-then-send</td><td>先完整存 staging，再发 CAN；本设计采用的模式</td></tr>
+        <tr><td>rollback</td><td>新 App 失败时，把 Slot A 搬回内部 Flash</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <p>参考：Source-Robotics/stm32f103c-bootloader（MIT）、madprogrammer/stm32-can-bootloader、nimaltd/spif、ayesim/CanBoot（GPLv3）、mcu-tools/mcuboot（Apache-2.0）、STMicroelectronics/STM32CubeF1。代码为架构示例，落地时需按实际 HAL 版本、时钟和引脚调整。</p>
+</footer>
+
+</div>
+</body>
+</html>

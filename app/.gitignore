@@ -1,0 +1,38 @@
+# ===== 构建输出（CMake/Ninja：Debug / App16K / Baremetal 都在 build 下）=====
+build/
+cmake-build-*/
+compile_commands.json
+.cache/
+.screenshots/
+temp/
+
+# ===== 编译中间文件与固件产物 =====
+*.o
+*.obj
+*.d
+*.elf
+*.map
+*.bin
+*.hex
+*.axf
+*.s19
+*.srec
+*.lst
+*.crf
+*.dep
+
+# ===== Keil MDK / IAR 等 IDE 输出目录 =====
+Objects/
+Listings/
+DebugConfig/
+ReleaseConfig/
+*.uvguix.*
+*.uvoptx
+
+# ===== 调试器日志 =====
+JLinkLog.txt
+JLinkSettings.ini
+
+# ===== 系统文件 =====
+Thumbs.db
+desktop.ini
