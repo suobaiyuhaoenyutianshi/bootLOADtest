@@ -3505,13 +3505,40 @@ wait_ack(6.0)               ◀──────────────  ACK(O
   <div class="section-head"><span class="section-num">21 / FILE 01</span><h2>boot.h 精读：一张“概念地图”和一份跨文件契约</h2></div>
 
   <dl class="kv">
-    <dt>文件</dt><dd><code>bootloader/Inc/boot.h</code>，181 行</dd>
+    <dt>文件</dt><dd><code>bootloader/Inc/boot.h</code>，255 行</dd>
     <dt>职责</dt><dd>只定义、不执行：Flash 分区、运行参数、命令字、状态码、<code>BootFrame</code>、CRC / 日志接口。</dd>
     <dt>被谁用</dt><dd><code>main.c</code>、<code>boot_core.c</code>、<code>boot_flash.c</code>、<code>boot_proto.c</code>、<code>port_uart.c</code>、<code>port_can.c</code> 全部包含它。</dd>
     <dt>读完要能回答</dt><dd>一次升级有哪几个命令、每个命令带几字节、出错时板子回什么、哪个常量改了要同步改哪里。</dd>
   </dl>
 
   <p>头文件没有一行可执行代码，但它决定了后面五个文件长什么样。最有效的读法是把它当<mark class="key">目录 + 契约</mark>：第一遍只记住名字，看到对应 <code>.c</code> 时再回来查定义。下面按文件里的出现顺序拆。</p>
+
+  <h3>21.0 本章逻辑主线：定义怎样变成行为</h3>
+  <p>boot.h 不是“常量表”，而是一条从概念到动作的链。读的时候按下面七步走，后面的 <code>.c</code> 就都能对上号：</p>
+  <ol class="steps">
+    <li><b>分区先定边界：</b><code>BOOT_FLASH_BASE / BOOT_REGION_SIZE / BOOT_PAGE_SIZE</code> 先算出 Boot、App、Meta 三段的起止地址。</li>
+    <li><b>边界再定能力：</b><code>BOOT_APP_MAX_SIZE</code> 决定 START 能接受多大的固件，也决定向量检查的地址上界。</li>
+    <li><b>参数定节奏：</b>3 秒等待、5 秒断流、115200 / CAN 500k 决定“什么时候超时、数据多快进来”。</li>
+    <li><b>CMD 定动作：</b>START/DATA/END/ABORT/PING/ACK 是状态机唯一认识的六个动词。</li>
+    <li><b>Status 定反馈：</b>每个错误都带 <code>next_seq</code>，上位机才知道从哪一帧重传。</li>
+    <li><b>BootFrame 定载体：</b>UART 和 CAN 都先翻译成同一个结构体，<code>boot_core.c</code> 才不需要关心物理层。</li>
+    <li><b>函数声明定分工：</b>CRC16 管单帧、CRC32 管整包、Encode 管上线、Log 管可观测性。</li>
+  </ol>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>概念</th><th>定义位置</th><th>第一次被使用</th><th>最终影响</th></tr></thead>
+      <tbody>
+        <tr><td>分区</td><td>Flash 分区宏</td><td><code>main.c</code> / <code>boot_flash.c</code></td><td>Boot 不能擦自己，App 不能写进 Meta</td></tr>
+        <tr><td>长度上限</td><td><code>BOOT_APP_MAX_SIZE</code></td><td><code>HandleStart</code></td><td>START 长度越界直接 NACK</td></tr>
+        <tr><td>超时</td><td><code>BOOT_WAIT_START_MS / BOOT_RX_TIMEOUT_MS</code></td><td><code>BootCore_Task</code></td><td>3 秒跳 App、5 秒断流回 WAIT</td></tr>
+        <tr><td>命令</td><td><code>BootCmd</code></td><td><code>HandleFrame</code></td><td>决定进入哪个处理函数</td></tr>
+        <tr><td>反馈</td><td><code>BootStatus</code></td><td><code>SendAck</code></td><td>决定上位机重传/重开/放弃</td></tr>
+        <tr><td>载体</td><td><code>BootFrame</code></td><td><code>port_*</code> / <code>boot_core</code></td><td>传输层与业务层解耦</td></tr>
+        <tr><td>校验</td><td>CRC16 / CRC32 声明</td><td><code>port_uart</code> / <code>HandleData</code> / <code>HandleEnd</code></td><td>坏帧丢弃、整包验收</td></tr>
+      </tbody>
+    </table>
+  </div>
 
   <h3>21.1 文件头注释：作者已经把地图画好了</h3>
   <p>打开文件先别急着看宏。开头二十多行注释已经画了分层关系和建议阅读顺序：</p>
@@ -3532,7 +3559,16 @@ wait_ack(6.0)               ◀──────────────  ACK(O
 
 两个构建目标：
   boot_uart：链接 port_uart.c，通过 USART1 升级
-  boot_can ：链接 port_can.c，通过 CAN1 升级</code></pre>
+  boot_can ：链接 port_can.c，通过 CAN1 升级
+  两者共用 boot_core.c / boot_flash.c / boot_proto.c，
+  所以 Flash 写入和掉电保护只有一份代码。
+
+逻辑主线：
+  BootCore_Init() 决定“等升级还是 3 秒后跳 App”
+  -> BootCore_Task() 非阻塞收帧
+  -> BootCore_HandleFrame() 按 CMD 分发
+  -> boot_flash.c 落盘并用 Meta 做掉电保护
+  -> HandleEnd() 校验通过后写 Meta=VALID 并跳 App。</code></pre>
   </div>
 
   <p>这段注释解释了一个容易被忽略的事实：<mark class="key">UART 版和 CAN 版不是两份代码，而是同一套代码换了一个传输层文件</mark>。<code>boot_core.c</code>、<code>boot_flash.c</code>、<code>boot_proto.c</code> 在两个目标里是同一份源文件，所以 Flash 写入和掉电保护只有一份实现。</p>
@@ -3580,14 +3616,24 @@ wait_ack(6.0)               ◀──────────────  ACK(O
   <h3>21.4 命令字：六个 CMD，两个方向</h3>
   <div class="code-block">
     <div class="code-head"><span>bootloader/Inc/boot.h</span><span>BootCmd</span></div>
-<pre><code>typedef enum
+<pre><code>/**
+ * @brief 升级命令字。
+ *
+ * START : 上位机告诉 Boot “这次 App 有多长”，payload=app_len(4, LE)
+ * DATA  : 固件数据，payload=seq(2, LE)+data
+ * END   : 传输结束，payload=整包 CRC32(4, LE)
+ * ABORT : 放弃本次升级
+ * PING  : 丢帧后查询 Boot 当前期望的 seq
+ * ACK   : Boot -> 上位机，payload=status(1)+next_seq(2, LE)
+ */
+typedef enum
 {
-    BOOT_CMD_START = 0x01,
-    BOOT_CMD_DATA  = 0x02,
-    BOOT_CMD_END   = 0x03,
-    BOOT_CMD_ABORT = 0x04,
-    BOOT_CMD_PING  = 0x05,
-    BOOT_CMD_ACK   = 0x81
+    BOOT_CMD_START = 0x01,   /* 会话开始：只带长度，不擦 Flash */
+    BOOT_CMD_DATA  = 0x02,   /* 固件数据：seq(2, LE) + data */
+    BOOT_CMD_END   = 0x03,   /* 提交点：整包 CRC32，触发最终校验 */
+    BOOT_CMD_ABORT = 0x04,   /* 主动放弃：清接收状态，不改 Meta */
+    BOOT_CMD_PING  = 0x05,   /* 查进度：Boot 回 next_seq，用于回退 */
+    BOOT_CMD_ACK   = 0x81    /* bit7=1 表示响应帧，方向 MCU -> PC */
 } BootCmd;</code></pre>
   </div>
 
@@ -3629,11 +3675,23 @@ wait_ack(6.0)               ◀──────────────  ACK(O
   <h3>21.6 BootFrame：两个传输层唯一的共同语言</h3>
   <div class="code-block">
     <div class="code-head"><span>bootloader/Inc/boot.h</span><span>BootFrame</span></div>
-<pre><code>typedef struct
+<pre><code>/**
+ * @brief 传输层交给状态机的一帧。
+ *
+ * 两个传输层都统一成这个结构：
+ *   UART：从 AA55 帧解析出来；
+ *   CAN ：把 8 字节 CAN 帧按规则拆装后填进来。
+ *
+ * 注意 payload 是 260 字节：
+ *   UART DATA = seq(2) + 256 数据 = 258；
+ *   CAN  DATA = seq(2) + 5 数据 = 7；
+ *   260 是留了余量的统一上限。
+ */
+typedef struct
 {
-    uint8_t  cmd;                       /* BootCmd */
-    uint16_t len;                       /* payload 有效字节数 */
-    uint8_t  payload[BOOT_MAX_PAYLOAD]; /* 命令参数/数据 */
+    uint8_t  cmd;                       /* BootCmd：这一帧要干什么 */
+    uint16_t len;                       /* payload 有效字节数，不是结构体大小 */
+    uint8_t  payload[BOOT_MAX_PAYLOAD]; /* 命令参数/数据，按 CMD 解释 */
 } BootFrame;</code></pre>
   </div>
 
@@ -3669,7 +3727,19 @@ ACK　　　：1 B status + 2 B next_seq = <span class="hl">3 B</span>
     </table>
   </div>
 
-  <h3>21.8 读完 boot.h 的自测</h3>
+  <h3>21.8 串讲：一个 DATA 帧怎样穿过这份“契约”</h3>
+  <ol class="steps">
+    <li><b>上位机打包：</b>按 boot.h 的 CMD/帧格式写出 <code>CMD=0x02</code>，payload 是 <code>seq(2, LE) + data</code>。</li>
+    <li><b>UART 解析：</b><code>port_uart.c</code> 用 <code>BOOT_SOF0/SOF1</code> 找帧头、用 <code>BOOT_MAX_PAYLOAD</code> 限长，CRC16 通过后填成 <code>BootFrame</code>。</li>
+    <li><b>CAN 拆装：</b><code>port_can.c</code> 用同一组 CMD 值把 8 字节数据场拆开，仍然填成同一个 <code>BootFrame</code>。</li>
+    <li><b>业务分发：</b><code>boot_core.c</code> 的 <code>HandleFrame()</code> 只看 <code>frame.cmd</code>，不关心数据来自哪条总线。</li>
+    <li><b>按页落盘：</b><code>HandleData()</code> 用 <code>BOOT_PAGE_SIZE</code> 切页，用 <code>BOOT_ACK_EVERY</code> 决定什么时候回 ACK。</li>
+    <li><b>边界保护：</b><code>BootFlash_WritePage()</code> 用 <code>BOOT_APP_BASE / BOOT_META_ADDR</code> 做地址检查，保证不会擦到 Boot 或 Meta。</li>
+    <li><b>最终验收：</b><code>HandleEnd()</code> 用 <code>BOOT_ERR_VERIFY</code> 和 <code>BOOT_META_STATE_VALID</code> 决定这份 App 能不能跳。</li>
+  </ol>
+  <p class="small">这七步里任何一处常量对不上，现象通常不是编译错误，而是“能收帧但写不进”“写进去但校验失败”或“校验过了但跳转死”。</p>
+
+  <h3>21.9 读完 boot.h 的自测</h3>
   <ul class="checklist">
     <li><b>START 和 END 的 payload 各几字节？</b>都是 4 字节：START 是 <code>app_len</code>，END 是整包 CRC32。</li>
     <li><b>ACK 的 payload 几字节？</b>3 字节：<code>status + next_seq(2)</code>。</li>
@@ -3684,11 +3754,28 @@ ACK　　　：1 B status + 2 B next_seq = <span class="hl">3 B</span>
   <div class="section-head"><span class="section-num">22 / FILE 02</span><h2>main.c 精读：上电五步、72 MHz 与主循环</h2></div>
 
   <dl class="kv">
-    <dt>文件</dt><dd><code>bootloader/Src/main.c</code>，154 行</dd>
+    <dt>文件</dt><dd><code>bootloader/Src/main.c</code>，178 行</dd>
     <dt>职责</dt><dd>初始化硬件与传输层，调用一次上电决策，然后进入“取帧—处理—让出 CPU”的主循环。</dd>
     <dt>关键约束</dt><dd>不用 FreeRTOS；初始化顺序不能换；<code>BootCore_Task()</code> 必须非阻塞。</dd>
     <dt>相关章节</dt><dd>上电决策的四种情况见第 04 节；这里讲代码怎么落地。</dd>
   </dl>
+
+  <h3>22.0 本章逻辑主线：一次上电的七个阶段</h3>
+  <p>main.c 的价值不在“调了哪些函数”，而在“顺序为什么不能换”。把一次上电拆成七段：</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>阶段</th><th>代码</th><th>完成什么</th><th>失败 / 跳过会怎样</th></tr></thead>
+      <tbody>
+        <tr><td>① 复位入口</td><td>启动文件 → <code>main()</code></td><td>从向量表取 MSP，跳到 main</td><td>向量表/栈错，直接 HardFault</td></tr>
+        <tr><td>② HAL 底座</td><td><code>HAL_Init()</code></td><td>SysTick 1 ms、NVIC 分组、Flash 预取</td><td>没有时基，所有超时失效</td></tr>
+        <tr><td>③ 时钟</td><td><code>SystemClock_Config()</code></td><td>HSE→PLL→72 MHz，APB1=36 MHz</td><td>CAN 波特率偏、UART 误码</td></tr>
+        <tr><td>④ 日志</td><td><code>BootLog_Init()</code></td><td>USART1 可输出启动横幅</td><td>后续失败只能靠调试器猜</td></tr>
+        <tr><td>⑤ 传输层</td><td><code>g_bootPort.Init()</code></td><td>开 UART RX 中断或启动 CAN1</td><td>第一条 START 丢失</td></tr>
+        <tr><td>⑥ 上电决策</td><td><code>BootCore_Init()</code></td><td>读 Meta/BKP，算 <code>s_can_jump</code></td><td>3 秒窗口起点随机、可能误跳</td></tr>
+        <tr><td>⑦ 主循环</td><td><code>BootCore_Task + HAL_Delay(1)</code></td><td>收帧、分发、写 Flash、超时、跳转</td><td>阻塞会导致丢帧或看门狗复位</td></tr>
+      </tbody>
+    </table>
+  </div>
 
   <h3>22.1 调用链：main 只做五件事</h3>
   <ol class="steps">
@@ -3711,6 +3798,46 @@ ACK　　　：1 B status + 2 B next_seq = <span class="hl">3 B</span>
       </tbody>
     </table>
   </div>
+
+  <h3>22.1.1 main() 全貌：五步初始化 + 一个永不退出的循环</h3>
+  <div class="code-block">
+    <div class="code-head"><span>bootloader/Src/main.c</span><span>main()（带注释）</span></div>
+<pre><code>int main(void)
+{
+    HAL_Init();              /* 1. HAL 初始化：SysTick、NVIC 分组、Flash 预取 */
+    SystemClock_Config();    /* 2. 配到 72 MHz；CAN 位定时依赖 APB1=36 MHz */
+
+    /* 两个版本都用 USART1 打日志：
+     *   UART 版：日志和升级帧共用 PA9/PA10；
+     *   CAN  版：PA9/PA10 只做日志，CAN 走 PA11/PA12。 */
+    BootLog_Init();
+    BootLog_Str("\r\nSTM32F103 bootloader\r\n");
+#if defined(BOOT_TRANSPORT_CAN)
+    BootLog_Str("transport: CAN1 PA11/PA12 ");
+    BootLog_Dec(BOOT_CAN_BITRATE_KBPS);
+    BootLog_Str(" kbps\r\n");
+#else
+    BootLog_Str("transport: USART1 PA9/PA10 ");
+    BootLog_Dec(BOOT_UART_BAUD);
+    BootLog_Str(" bps\r\n");
+#endif
+
+    /* 4. 传输层只负责“收一帧/发一帧”，不关心升级流程 */
+    g_bootPort.Init();
+
+    /* 5. 读 Meta / BKP，决定本次上电是等升级还是 3 秒后跳 App */
+    BootCore_Init();
+
+    for (;;)
+    {
+        /* 取帧、分发命令、处理超时和 LED；内部保证非阻塞 */
+        BootCore_Task();
+        /* 让出 1 ms，避免主循环空转占满 CPU；中断仍然照常响应 */
+        HAL_Delay(1u);
+    }
+}</code></pre>
+  </div>
+  <p>注意第 3 步的日志在 <code>g_bootPort.Init()</code> 之前：CAN 初始化失败时，日志已经能打印原因；反过来就看不到任何输出。</p>
 
   <h3>22.2 72 MHz 是怎么来的</h3>
   <figure class="diagram">
@@ -3832,11 +3959,27 @@ HAL_RCC_ClockConfig(&amp;clk, FLASH_LATENCY_2);    /* 72 MHz 需要 2 个等待�
   <div class="section-head"><span class="section-num">23 / FILE 03</span><h2>port_uart.c / port_can.c 精读：字节与帧是怎么进来的</h2></div>
 
   <dl class="kv">
-    <dt>文件</dt><dd><code>port_uart.c</code>（315 行）与 <code>port_can.c</code>（354 行）</dd>
+    <dt>文件</dt><dd><code>port_uart.c</code>（364 行）与 <code>port_can.c</code>（407 行）</dd>
     <dt>职责</dt><dd>只做三件事：<code>Init</code> 打开硬件、<code>Poll</code> 非阻塞取一帧、<code>Send</code> 发一帧。</dd>
     <dt>共同接口</dt><dd><code>BootPort { Init, Poll, Send }</code>，定义在 <code>boot_port.h</code>。</dd>
     <dt>不做什么</dt><dd>不解析命令含义、不碰 Flash、不在中断里做耗时操作。</dd>
   </dl>
+
+  <h3>23.0 本章逻辑主线：一帧从线上到 BootFrame</h3>
+  <p>两个传输层的代码完全不同，但目标只有一个：把物理层收到的东西变成 <code>BootFrame</code>。把 UART 和 CAN 并排看，逻辑正好一一对应：</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>阶段</th><th>UART 版</th><th>CAN 版</th><th>共同结果</th></tr></thead>
+      <tbody>
+        <tr><td>① 硬件触发</td><td>USART1 RX 每字节中断</td><td>CAN1 FIFO0 每帧中断</td><td>有数据到达</td></tr>
+        <tr><td>② 中断搬运</td><td>字节写 4 KB 环</td><td>8 字节拆成 BootFrame 写 8 帧环</td><td>主循环可慢慢取</td></tr>
+        <tr><td>③ 主循环取</td><td><code>Poll</code> 逐字节解析</td><td><code>Poll</code> 直接取结构体</td><td>拿到完整帧</td></tr>
+        <tr><td>④ 完整性检查</td><td>软件 CRC16</td><td>硬件 CRC15 + ACK 槽</td><td>坏帧丢弃</td></tr>
+        <tr><td>⑤ 统一交付</td><td>填 <code>BootFrame</code></td><td>填 <code>BootFrame</code></td><td><code>boot_core</code> 不区分物理层</td></tr>
+        <tr><td>⑥ 发送 ACK</td><td>编码 AA55 + 阻塞发送</td><td>拆 4 字节 + 投邮箱</td><td>上位机收到 status+next_seq</td></tr>
+      </tbody>
+    </table>
+  </div>
 
   <h3>23.1 一个符号，两种实现：编译期多态</h3>
   <div class="code-block">
@@ -3890,14 +4033,19 @@ g_bootPort = { BootPortCan_Init,  BootPortCan_Poll,  BootPortCan_Send  }
 {
     if (huart-&gt;Instance == USART1)
     {
+        /* 计算“下一个 head”：+1 后按 4096 回绕 */
         uint16_t next = (uint16_t)((s_head + 1u) % UART_RX_RING_SIZE);
 
-        if (next != s_tail)          /* 没满才写；满则丢新字节 */
+        /* next == tail 表示缓冲满：不覆盖旧数据，丢新字节。
+         * 丢字节会让当前帧 CRC 失败，解析器重新找 0xAA，
+         * 上位机等不到 ACK 后会重传。 */
+        if (next != s_tail)
         {
-            s_ring[s_head] = s_rx_byte;
-            s_head = next;
+            s_ring[s_head] = s_rx_byte;   /* 单字节落环 */
+            s_head = next;                /* 发布新 head（volatile） */
         }
-        /* 立刻重新挂接收，形成连续接收 */
+
+        /* 立刻重新挂接收，形成连续接收；不在中断里解析协议 */
         (void)HAL_UART_Receive_IT(&amp;huart1, &amp;s_rx_byte, 1u);
     }
 }</code></pre>
@@ -3960,6 +4108,20 @@ case UART_PARSE_CRC1:
 }</code></pre>
   </div>
 
+  <h4>23.3.1 异常路径的逻辑：坏帧之后发生什么</h4>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>情况</th><th>代码动作</th><th>直接结果</th><th>谁来恢复</th></tr></thead>
+      <tbody>
+        <tr><td>4 KB 环满</td><td>丢新字节，不覆盖旧数据</td><td>当前帧缺字节，CRC 失败</td><td>上位机 ACK 超时 → PING → 重传</td></tr>
+        <tr><td>LEN &gt; 260</td><td><code>UartParseReset()</code> 回 SOF0</td><td>整帧丢弃，防止 payload 越界</td><td>上位机重传</td></tr>
+        <tr><td>CRC16 不匹配</td><td>复位状态机，<code>break</code> 继续找 0xAA</td><td>坏帧不交给 Core</td><td>上位机重传</td></tr>
+        <tr><td>ORE/NE/FE/PE</td><td>清四个错误标志后重挂接收</td><td>接收链路恢复</td><td>不需要上位机介入</td></tr>
+        <tr><td>日志 ASCII 混入</td><td>在 SOF0 状态被跳过</td><td>不影响帧解析</td><td>无需处理</td></tr>
+      </tbody>
+    </table>
+  </div>
+
   <div class="callout">
     <span class="label">为什么 CRC 错不在这里回 NACK</span>
     <p>传输层只知道“这一帧坏了”，不知道它原本是第几号 DATA；而且长度字段本身也可能是错的。让上位机通过 ACK 超时和 PING 来恢复，比在解析器里猜序号更可靠。真正需要“告诉上位机当前进度”的错误，由 <code>boot_core.c</code> 回带 <code>next_seq</code> 的 ACK。</p>
@@ -3998,33 +4160,38 @@ App 最大 238 KB ÷ 5 B/帧 = <span class="hl">48,743 帧</span> &lt; 65,536<br
     CAN_RxHeaderTypeDef rx;
     uint8_t data[8];
 
-    /* 必须 while 读到空：一次 GetRxMessage 只释放一个 FIFO 单元 */
+    /* 必须 while 读到空：GetRxMessage 一次只释放一个 FIFO 单元，
+     * 只读一帧就退出，剩余帧会让中断反复触发。 */
     while (HAL_CAN_GetRxFifoFillLevel(hcan_ptr, CAN_RX_FIFO0) &gt; 0u)
     {
         if (HAL_CAN_GetRxMessage(hcan_ptr, CAN_RX_FIFO0, &amp;rx, data) != HAL_OK)
         {
             continue;
         }
-        /* 只收标准帧、ID=0x7E0、DLC&gt;=1；其他总线报文直接忽略 */
+        /* 只收标准帧、ID=0x7E0、DLC&gt;=1；总线上的其他报文直接忽略 */
         if ((rx.IDE != CAN_ID_STD) || (rx.StdId != BOOT_CAN_HOST_ID) || (rx.DLC == 0u))
         {
             continue;
         }
 
-        memset(&amp;frame, 0, sizeof(frame));
-        frame.cmd = data[0];
+        memset(&amp;frame, 0, sizeof(frame));   /* 未用字节保持 0，避免脏数据 */
+        frame.cmd = data[0];                /* byte0 永远是命令字 */
         switch (frame.cmd)
         {
         case BOOT_CMD_START:
         case BOOT_CMD_END:
+            /* 32 位值固定在 byte2..5：START=app_len，END=app_crc32 */
             if (rx.DLC &lt; 6u) { continue; }
             frame.len = 4u;
-            frame.payload[0] = data[2];   /* 32 位值从 byte2 开始 */
+            frame.payload[0] = data[2];
             frame.payload[1] = data[3];
             frame.payload[2] = data[4];
             frame.payload[3] = data[5];
             break;
         case BOOT_CMD_DATA:
+            /* DATA: byte1..2=seq(LE)，byte3..7=最多 5 字节固件数据。
+             * 这里仍按 UART 的 payload 格式拼成 seq(2)+data，
+             * 让 boot_core.c 完全不知道底层是 CAN。 */
             if (rx.DLC &lt; 3u) { continue; }
             frame.len = (uint16_t)(2u + (uint16_t)(rx.DLC - 3u));
             frame.payload[0] = data[1];   /* seq 低字节 */
@@ -4033,10 +4200,10 @@ App 最大 238 KB ÷ 5 B/帧 = <span class="hl">48,743 帧</span> &lt; 65,536<br
             break;
         case BOOT_CMD_ABORT:
         case BOOT_CMD_PING:
-            frame.len = 0u;
+            frame.len = 0u;   /* 无参数命令 */
             break;
         default:
-            continue;
+            continue;         /* 未知命令不占用软件环 */
         }
         CanRingPush(&amp;frame);   /* 再进 8 帧软件环，主循环慢慢处理 */
     }
@@ -4044,6 +4211,18 @@ App 最大 238 KB ÷ 5 B/帧 = <span class="hl">48,743 帧</span> &lt; 65,536<br
   </div>
 
   <p>CAN 硬件 FIFO0 深度只有 3 帧，而一次页擦写要 20~40 ms。500 kbps 下一帧约 0.26 ms，3 帧只能撑不到 1 ms，所以必须在中断里尽快把帧搬进一个更深的软件环。<code>CAN_RX_RING_SIZE = 8</code> 正好覆盖“一个 ACK 窗口 8 帧”，RAM 代价约 2.1 KB。</p>
+
+  <h4>23.6.1 CAN 接收的逐步逻辑</h4>
+  <ol class="steps">
+    <li><b>FIFO0 有帧：</b>CAN1 RX0 中断触发，进入 <code>HAL_CAN_RxFifo0MsgPendingCallback()</code>。</li>
+    <li><b>读到空：</b><code>while (FillLevel &gt; 0)</code> 保证一次中断把所有待处理帧都搬走。</li>
+    <li><b>释放单元：</b><code>HAL_CAN_GetRxMessage()</code> 取出一帧，同时得到 ID、IDE、DLC 和 8 字节数据。</li>
+    <li><b>过滤：</b>非标准帧、ID 不是 0x7E0、DLC=0 的报文直接 <code>continue</code>。</li>
+    <li><b>按 CMD 拆：</b>START/END 取 byte2..5 的 32 位值，DATA 取 byte1..2 的 seq 和 byte3..7 的数据。</li>
+    <li><b>统一格式：</b>始终拼成 <code>BootFrame{cmd,len,payload}</code>，payload 仍是 UART 的 <code>seq(2)+data</code> 布局。</li>
+    <li><b>入软件环：</b><code>CanRingPush()</code> 写入 8 帧环；满则丢新帧，由上位机重传。</li>
+    <li><b>主循环取走：</b><code>BootPortCan_Poll()</code> → <code>BootCore_Task()</code>，后续流程与 UART 完全一致。</li>
+  </ol>
 
   <h3>23.7 CAN 位定时与过滤器</h3>
   <div class="table-wrap">
@@ -4091,7 +4270,22 @@ filter.FilterActivation = ENABLE;</code></pre>
     </table>
   </div>
 
-  <h3>23.9 常见坑与自测</h3>
+  <h3>23.9 发送逻辑：ACK 怎么回到上位机</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>步骤</th><th>UART 版</th><th>CAN 版</th></tr></thead>
+      <tbody>
+        <tr><td>① 拿到 BootFrame</td><td><code>BootCore_SendAck()</code> 填 cmd=0x81、len=3、payload=status+next_seq</td><td>同一个 <code>BootFrame</code></td></tr>
+        <tr><td>② 编码</td><td><code>BootFrame_Encode()</code> 写入 <code>out[267]</code>：AA55/CMD/LEN/PAYLOAD/CRC16</td><td>固定 4 字节：<code>0x81, status, seqL, seqH</code></td></tr>
+        <tr><td>③ 发出去</td><td><code>HAL_UART_Transmit()</code>，最长 1000 ms</td><td>最多等 10 ms 空邮箱，然后 <code>HAL_CAN_AddTxMessage()</code></td></tr>
+        <tr><td>④ 失败策略</td><td>不重试，让上位机超时后 PING/重传</td><td>不重试，同上</td></tr>
+        <tr><td>⑤ 调用上下文</td><td colspan="2">只能在主循环调用；UART 发送是阻塞的，CAN 投递邮箱也可能短暂等待，都不能放进中断</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>一句话：<mark class="key">接收可以异步，发送必须在主循环同步完成</mark>。中断只负责把数据搬进缓冲，绝不在这里回 ACK。</p>
+
+  <h3>23.10 常见坑与自测</h3>
   <div class="callout warn">
     <span class="label">四个高频问题</span>
     <p>① UART 版日志和升级帧共用 USART1，日志必须是 ASCII，不能打印 0xAA 0x55；② CAN 过滤器忘了左移 21 位，表现为“一帧都收不到”；③ CAN 只接一块板，发送永远等不到硬件 ACK；④ 环形缓冲满时丢的是新字节，不是旧字节，所以调试时看到“总是差最后一帧”要先查主循环是不是被长时间阻塞。</p>
@@ -4110,11 +4304,31 @@ filter.FilterActivation = ENABLE;</code></pre>
   <div class="section-head"><span class="section-num">24 / FILE 04</span><h2>boot_core.c 精读：状态机、ACK、页缓冲与跳转</h2></div>
 
   <dl class="kv">
-    <dt>文件</dt><dd><code>bootloader/Src/boot_core.c</code>，862 行，整个 Boot 的“大脑”</dd>
+    <dt>文件</dt><dd><code>bootloader/Src/boot_core.c</code>，948 行，整个 Boot 的“大脑”</dd>
     <dt>职责</dt><dd>把 <code>BootFrame</code> 解释成升级动作：命令分发、序号检查、CRC 累积、页缓冲、Meta、跳转。</dd>
     <dt>不依赖</dt><dd>不知道数据来自 UART 还是 CAN，只通过 <code>g_bootPort</code> 取帧/发 ACK。</dd>
     <dt>相关章节</dt><dd>三个状态机的宏观视图见第 17 节；这里讲代码怎么实现。</dd>
   </dl>
+
+  <h3>24.0 本章逻辑主线：一次升级的函数级时序</h3>
+  <p>把 boot_core.c 看成一条单向流水线，十个函数节点依次发生：</p>
+  <ol class="steps">
+    <li><b><code>BootCore_Init()</code>：</b>读 Meta/BKP，算出 <code>s_can_jump</code>，决定本次要不要等升级。</li>
+    <li><b><code>BootCore_Task()</code>：</b>主循环每 1 ms 调一次，先 <code>Poll()</code> 取一帧。</li>
+    <li><b><code>HandleFrame()</code>：</b>按 <code>cmd</code> 分发；未知命令回 <code>ERR_STATE</code>。</li>
+    <li><b><code>HandleStart()</code>：</b>校验 4 字节长度和范围，<code>ResetRx()</code>，进 RECV，回 <code>ACK(0)</code>。</li>
+    <li><b><code>HandleData()</code> × N：</b>检查状态/seq/长度，首次写前作废 Meta，累积 CRC32，按 2 KB 页切分。</li>
+    <li><b><code>WritePage()</code>：</b>页满即擦写；失败回 WAIT 并保持 UPDATING。</li>
+    <li><b><code>HandleEnd()</code>：</b>校验状态/帧长/总长，补写最后一页，比较 CRC32，检查向量。</li>
+    <li><b><code>WriteMeta(VALID)</code>：</b>四道检查全过后写 VALID，这是“可跳转”的唯一凭证。</li>
+    <li><b><code>ACK OK + 200 ms</code>：</b>让上位机收完最后一条 ACK。</li>
+    <li><b><code>BootJump_ToApp()</code>：</b>关中断、清 NVIC、停 SysTick、设 VTOR/MSP，跳 App。</li>
+  </ol>
+
+  <div class="callout">
+    <span class="label">失败时回到哪</span>
+    <p>前置检查失败（状态/帧长/总长）只回 NACK，状态不变，上位机可以补发；落盘/CRC/向量/Meta 失败则回 WAIT 并保持 UPDATING，必须重新 START。这个区别决定了上位机是“补帧”还是“重开”。</p>
+  </div>
 
   <h3>24.1 状态机的代码形态</h3>
   <figure class="diagram">
@@ -4217,26 +4431,30 @@ filter.FilterActivation = ENABLE;</code></pre>
 
   <div class="code-block">
     <div class="code-head"><span>bootloader/Src/boot_core.c</span><span>HandleData：序号分支与页循环</span></div>
-<pre><code>/* 旧帧：只回 ACK，绝不重复写 Flash */
+<pre><code>/* 情况 1：seq 落后 = 上位机没收到 ACK，重发了旧帧。
+ * 只回 ACK 告诉它当前进度，绝不重复写 Flash。 */
 if (seq &lt; s_next_seq)
 {
     BootCore_SendAck(BOOT_OK, s_next_seq);
     return;
 }
-/* 跳号：回 NACK，让上位机从缺的那一帧开始重传 */
+/* 情况 2：seq 跳号 = 中间有帧丢了。
+ * 回 NACK 并带上 s_next_seq，让上位机从缺的那一帧开始重传。 */
 if (seq != s_next_seq)
 {
     BootCore_SendAck(BOOT_ERR_SEQ, s_next_seq);
     return;
 }
-/* 不允许写超过 START 声明的长度 */
+/* 情况 3：seq 正确。先防止本帧把 App 写超 START 声明的长度。 */
 if ((s_received + data_len) &gt; s_expected_len)
 {
     BootCore_SendAck(BOOT_ERR_LEN, s_next_seq);
     return;
 }
 
-/* 第一帧真正要写 Flash 前才作废 Meta */
+/* 第一帧真正要写 Flash 前才作废 Meta：
+ *   - START 后直接掉电/ABORT：Meta 仍是旧值，旧 App 完整可跳；
+ *   - 一旦开始写 App：Meta=UPDATING，掉电后绝不会跳半截程序。 */
 if (s_meta_dirty == 0u)
 {
     if (BootFlash_InvalidateMeta() != 0)
@@ -4249,23 +4467,25 @@ if (s_meta_dirty == 0u)
     s_can_jump = 0u;   /* 本次上电不再允许自动跳 App */
 }
 
-/* CRC32 只覆盖数据区，不含 seq，也不含页尾补的 0xFF */
+/* CRC32 只覆盖 data 区：不含 seq，也不含页尾补的 0xFF。
+ * 这样和上位机对整个 .bin 文件算的 CRC 完全一致。 */
 s_crc = BootCrc32Update(s_crc, data, data_len);
 
+/* 把本帧数据按 2 KB 页切开：一帧可能跨页，所以要循环。 */
 while (copied &lt; data_len)
 {
-    uint32_t page_off = s_received % BOOT_PAGE_SIZE;
-    uint32_t space    = BOOT_PAGE_SIZE - page_off;
-    uint32_t take     = data_len - copied;
+    uint32_t page_off = s_received % BOOT_PAGE_SIZE; /* 当前页已填偏移 */
+    uint32_t space    = BOOT_PAGE_SIZE - page_off;   /* 当前页还能放多少 */
+    uint32_t take     = data_len - copied;           /* 本帧还剩多少 */
 
-    if (page_off == 0u)   /* 进入新页 */
+    if (page_off == 0u)   /* 进入新页：记页首地址，缓冲恢复 0xFF */
     {
         s_page_addr = BOOT_APP_BASE + s_received;
         memset(s_page_buf, 0xFF, sizeof(s_page_buf));
     }
     if (take &gt; space)
     {
-        take = space;     /* 一帧跨页：先填满当前页 */
+        take = space;     /* 一帧跨页：先填满当前页，剩余下一轮再写 */
     }
 
     memcpy(&amp;s_page_buf[page_off], &amp;data[copied], take);
@@ -4274,10 +4494,10 @@ while (copied &lt; data_len)
 
     if ((s_received % BOOT_PAGE_SIZE) == 0u)
     {
-        /* 页刚好填满：立即擦一页、写一页 */
+        /* 页刚好填满：立即擦一页、写一页，RAM 里只保留 2 KB 页缓冲 */
         if (BootFlash_WritePage(s_page_addr, s_page_buf, BOOT_PAGE_SIZE) != 0)
         {
-            (void)BootFlash_InvalidateMeta();
+            (void)BootFlash_InvalidateMeta();  /* 保持 UPDATING，绝不写 VALID */
             s_state = BOOT_ST_WAIT;
             BootCore_SendAck(BOOT_ERR_FLASH, s_next_seq);
             return;
@@ -4320,6 +4540,22 @@ while (copied &lt; data_len)
 
   <p>这个顺序遵循“先便宜后昂贵、先 RAM 后 Flash”：状态和帧长检查不碰硬件；长度比较只读 RAM；落盘和 CRC 才涉及 Flash 与大量计算；Meta 写入放在最后，因为它一旦写成 VALID，就等于宣布“这份 App 可以启动”。</p>
 
+  <h4>24.4.1 六个命令的入口条件与失败动作</h4>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>命令</th><th>入口条件</th><th>先检查什么</th><th>成功动作</th><th>失败动作</th></tr></thead>
+      <tbody>
+        <tr><td>START</td><td>状态 ≠ RECV</td><td><code>len==4</code>；<code>app_len</code> 在 1~238 KB</td><td><code>ResetRx()</code>，记长度，进 RECV，ACK(OK,0)</td><td>NACK <code>ERR_LEN / ERR_STATE</code>，状态不变</td></tr>
+        <tr><td>DATA</td><td>状态 == RECV；<code>len≥2</code></td><td>seq 与 next 比较；<code>received+data_len</code> 不越界</td><td>首次写前 InvalidateMeta；更新 CRC；填页；必要时 WritePage；回 ACK</td><td>重复帧回 ACK；跳号回 <code>ERR_SEQ</code>；越界回 <code>ERR_LEN</code>；Flash 错回 WAIT</td></tr>
+        <tr><td>END</td><td>状态 == RECV；<code>len==4</code></td><td>总长相等；最后一页落盘；CRC32；App 向量</td><td>写 Meta=VALID，进 DONE，ACK(OK)，200 ms 后跳</td><td>前置失败只 NACK；落盘/CRC/向量/Meta 失败回 WAIT 并保持 UPDATING</td></tr>
+        <tr><td>ABORT</td><td>任意</td><td>是否已经写过 App</td><td>已写过则保持 UPDATING；<code>ResetRx()</code>；回 WAIT；ACK(OK,0)</td><td>无；Invalidate 失败只影响下次上电保护</td></tr>
+        <tr><td>PING</td><td>任意</td><td>无</td><td>ACK(OK, <code>s_next_seq</code>)</td><td>无</td></tr>
+        <tr><td>未知命令</td><td>任意</td><td>无</td><td>—</td><td>ACK(<code>ERR_STATE</code>, <code>s_next_seq</code>)，不静默丢弃</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="small">这张表就是 <code>HandleFrame()</code> 的 switch 展开。读代码时可以先对表，再回到函数看具体赋值。</p>
+
   <h3>24.5 上电决策与主循环</h3>
   <div class="formula">
 meta_ok = (Meta 空白) ? 1<br>
@@ -4334,6 +4570,18 @@ s_can_jump = app_valid &amp;&amp; meta_ok &amp;&amp; !s_force_wait
     <li><b>RECV：</b>LED 常亮；如果距 <code>s_last_rx_ms</code> 超过 5 秒，认为上位机断了：已写过 App 就确保 Meta 仍是 UPDATING，然后 <code>ResetRx()</code> 回 WAIT，并重置 3 秒窗口。</li>
     <li><b>DONE：</b>LED 常亮，等待 <code>HandleEnd</code> 里的 200 ms 延时结束并跳转。</li>
   </ul>
+
+  <h4>24.5.1 主循环三个状态的每 tick 逻辑</h4>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>状态</th><th>每个 tick 检查</th><th>满足条件时</th><th>不满足时</th></tr></thead>
+      <tbody>
+        <tr><td>WAIT</td><td><code>s_can_jump &amp;&amp; (now - s_boot_ms) ≥ 3000</code></td><td>打印日志并 <code>BootJump_ToApp()</code></td><td>每 100 ms 翻转 PC1 LED</td></tr>
+        <tr><td>RECV</td><td><code>(now - s_last_rx_ms) &gt; 5000</code></td><td>必要时 InvalidateMeta；<code>ResetRx()</code>；回 WAIT；重置 <code>s_boot_ms</code></td><td>LED 常亮，继续收帧</td></tr>
+        <tr><td>DONE</td><td>无</td><td><code>HandleEnd</code> 里的 200 ms 延时结束后已跳转</td><td>LED 常亮，等待跳转</td></tr>
+      </tbody>
+    </table>
+  </div>
 
   <h3>24.6 跳转前的三项向量检查</h3>
   <div class="table-wrap">
@@ -4381,11 +4629,24 @@ s_can_jump = app_valid &amp;&amp; meta_ok &amp;&amp; !s_force_wait
   <div class="section-head"><span class="section-num">25 / FILE 05</span><h2>boot_flash.c 精读：页擦除、半字写与 Meta 掉电安全</h2></div>
 
   <dl class="kv">
-    <dt>文件</dt><dd><code>bootloader/Src/boot_flash.c</code>，310 行</dd>
+    <dt>文件</dt><dd><code>bootloader/Src/boot_flash.c</code>，346 行</dd>
     <dt>职责</dt><dd>把 App 数据写进内部 Flash；维护最后一页的 Meta（状态、长度、CRC32）。</dd>
     <dt>硬件前提</dt><dd>F103RCT6：2 KB/页、只能按半字（16 位）编程、写前必须擦、擦一页 20~40 ms。</dd>
     <dt>安全目标</dt><dd>任何时刻掉电，下次上电都不能跳到“写了一半”的 App。</dd>
   </dl>
+
+  <h3>25.0 本章逻辑主线：写一页的八个步骤</h3>
+  <p>boot_flash.c 的所有函数都围绕一条硬件约束：<mark class="key">先擦整页，再按半字写</mark>。以 <code>WritePage()</code> 为例：</p>
+  <ol class="steps">
+    <li><b>参数检查：</b><code>data</code> 非空、<code>len ≤ 2 KB</code>、<code>addr</code> 是 App 页首。</li>
+    <li><b>IsAppPage：</b>地址必须 ≥ <code>APP_BASE</code> 且 &lt; <code>META_ADDR</code>，并且 2 KB 对齐。</li>
+    <li><b>ErasePage：</b>解锁 → 页擦除 → 上锁；整页变成 <code>0xFF</code>。</li>
+    <li><b>解锁：</b><code>HAL_FLASH_Unlock()</code>，否则编程寄存器写不进去。</li>
+    <li><b>拼半字：</b>按 <code>i += 2</code>，把 <code>data[i]</code> 和 <code>data[i+1]</code> 拼成一个 16 位值。</li>
+    <li><b>补奇数尾：</b>最后一个字节单独存在时，高字节保持 <code>0xFF</code>，与擦除态一致。</li>
+    <li><b>写半字：</b><code>HAL_FLASH_Program()</code>；失败立即 <code>break</code>，不再写后面的字节。</li>
+    <li><b>收尾：</b>上锁并返回 0/-1；上层据此决定是否把 Meta 保持 UPDATING。</li>
+  </ol>
 
   <h3>25.1 先记住四条硬件事实</h3>
   <div class="table-wrap">
@@ -4420,12 +4681,17 @@ s_can_jump = app_valid &amp;&amp; meta_ok &amp;&amp; !s_force_wait
     <div class="code-head"><span>bootloader/Src/boot_flash.c</span><span>IsAppPage</span></div>
 <pre><code>static int BootFlash_IsAppPage(uint32_t addr)
 {
-    /* 不允许写 Boot 区，也不允许越过 Meta 页 */
+    /* 第一道边界：地址必须落在 App 区。
+     *   addr &lt;  BOOT_APP_BASE   -> 指向 Boot 自己，擦了就变砖；
+     *   addr &gt;= BOOT_META_ADDR  -> 指向 Meta 页，擦/写会破坏升级记录。 */
     if ((addr &lt; BOOT_APP_BASE) || (addr &gt;= BOOT_META_ADDR))
     {
         return 0;
     }
-    /* 必须 2 KB 对齐：F103 按页擦除 */
+
+    /* 第二道边界：必须是 2 KB 页首。
+     * F103 按页擦除，传页中间地址 HAL 会失败或擦错页；
+     * 用 (addr - APP_BASE) % PAGE_SIZE == 0 判断，比逐页枚举便宜。 */
     return (((addr - BOOT_APP_BASE) % BOOT_PAGE_SIZE) == 0u) ? 1 : 0;
 }</code></pre>
   </div>
@@ -4434,19 +4700,25 @@ s_can_jump = app_valid &amp;&amp; meta_ok &amp;&amp; !s_force_wait
   <h3>25.4 WritePage：先擦后写，按半字拼</h3>
   <div class="code-block">
     <div class="code-head"><span>bootloader/Src/boot_flash.c</span><span>WritePage 核心</span></div>
-<pre><code>if ((data == NULL) || (len &gt; BOOT_PAGE_SIZE) || (BootFlash_IsAppPage(addr) == 0))
+<pre><code>/* 参数检查：data 不能为空、len 不能超过一页、地址必须是 App 页首 */
+if ((data == NULL) || (len &gt; BOOT_PAGE_SIZE) || (BootFlash_IsAppPage(addr) == 0))
 {
     return -1;
 }
-if (BootFlash_ErasePage(addr) != 0)   /* 先擦整页，整页变 0xFF */
+/* 先擦整页：擦完整页变成 0xFF，后面的编程才有意义 */
+if (BootFlash_ErasePage(addr) != 0)
 {
     return -1;
 }
 
-(void)HAL_FLASH_Unlock();
-for (uint16_t i = 0; i &lt; len; i += 2u)   /* 半字：每次 2 字节 */
+(void)HAL_FLASH_Unlock();   /* 解锁后才能编程 */
+
+/* i 按 2 递增：F103 的编程粒度是半字（16 位） */
+for (uint16_t i = 0; i &lt; len; i += 2u)
 {
-    uint16_t half = 0xFFFFu;             /* 高字节默认 0xFF，兼容奇数长度 */
+    /* F103 按半字编程：低字节在前、高字节在后；
+     * 奇数长度时最后一个半字的高字节保持 0xFF（与擦除态一致）。 */
+    uint16_t half = 0xFFFFu;
 
     half = data[i];
     if ((uint32_t)i + 1u &lt; len)
@@ -4454,13 +4726,15 @@ for (uint16_t i = 0; i &lt; len; i += 2u)   /* 半字：每次 2 字节 */
         half |= (uint16_t)((uint16_t)data[i + 1u] &lt;&lt; 8);
     }
 
+    /* 写一个半字到 addr+i；失败就没必要继续写后面的字节 */
     status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, addr + i, half);
     if (status != HAL_OK)
     {
-        break;                           /* 失败立即停，交给上层作废本次升级 */
+        break;   /* 立即停止，返回 -1 让上层作废本次升级 */
     }
 }
-(void)HAL_FLASH_Lock();</code></pre>
+
+(void)HAL_FLASH_Lock();   /* 编程结束，重新上锁 */</code></pre>
   </div>
 
   <p>奇数长度时最后补 <code>0xFF</code>，保证最后一个半字也有完整两个字节。例如 <code>len = 5</code>、数据是 <code>11 22 33 44 55</code>：</p>
@@ -4505,6 +4779,18 @@ check = magic ^ version ^ state ^ app_len ^ app_crc ^ <span class="hl">0xA5A5A5A
     </table>
   </div>
 
+  <h4>25.6.1 ReadMeta 的逐步判断逻辑</h4>
+  <ol class="steps">
+    <li><b>空指针：</b><code>meta == NULL</code> 直接返回 1（按空白处理），不写任何内存。</li>
+    <li><b>先清零：</b><code>memset(meta, 0, sizeof(*meta))</code>，保证返回 1/2 时调用者拿到的是确定的 0。</li>
+    <li><b>看 magic：</b><code>0xFFFFFFFF</code> 表示整页空白，返回 1。</li>
+    <li><b>看魔术字：</b>不是 <code>"BOOT"</code> 说明“写过但不是本协议”，返回 2。</li>
+    <li><b>看版本：</b><code>version != 1</code> 说明结构布局可能变了，返回 2。</li>
+    <li><b>看自校验：</b><code>check != 异或结果</code> 说明半写/损坏，返回 2。</li>
+    <li><b>全部通过：</b>把整条记录拷到 <code>*meta</code>，返回 0。</li>
+  </ol>
+  <p class="small">顺序不能反：返回 1/2 时 <code>state</code> 已被清 0，而 <code>UPDATING</code> 也正好是 0；必须先相信返回值，再看 <code>state</code>。</p>
+
   <div class="callout warn">
     <span class="label">一个容易误读的细节</span>
     <p><code>ReadMeta()</code> 返回 1/2 时会把输出结构清零，而 <code>BOOT_META_STATE_UPDATING</code> 的值正好是 0。所以调用者必须<mark class="key">先看返回值，再看 <code>meta.state</code></mark>；否则“空白/损坏”会被误判成“已经是 UPDATING”。<code>InvalidateMeta()</code> 里 <code>(ReadMeta() == 0) &amp;&amp; (state == UPDATING)</code> 的顺序就是为此而来的。</p>
@@ -4524,6 +4810,17 @@ meta.state = BOOT_META_STATE_UPDATING;
 return BootFlash_WriteMeta(&amp;meta);</code></pre>
   </div>
   <p>这个函数会在多个失败路径上被重复调用（Flash 写失败、CRC 失败、向量失败、断流超时）。如果每次都擦一遍 Meta 页，既浪费 20~40 ms，也损耗 Flash 寿命。先读一次判断“目标状态是否已经达成”，让函数变成<mark class="key">幂等</mark>：调用一次和调用十次结果一样。</p>
+
+  <h4>25.7.1 WriteMeta 的写入逻辑</h4>
+  <ol class="steps">
+    <li><b>复制：</b><code>copy = *meta</code>，不改调用者传进来的结构体。</li>
+    <li><b>补魔术字：</b>强制写入 <code>BOOT_META_MAGIC</code>，避免调用者忘记填。</li>
+    <li><b>补版本：</b>强制写入 <code>BOOT_META_VERSION</code>，旧布局不会被误读。</li>
+    <li><b>算自校验：</b><code>check = 前 5 个字段异或 0xA5A5A5A5</code>，覆盖所有字段。</li>
+    <li><b>擦页：</b>Meta 页也是 2 KB，擦完才能写入。</li>
+    <li><b>按半字写 24 字节：</b><code>sizeof(BootMeta)=24</code> 是偶数，<code>bytes[i+1]</code> 不会越界。</li>
+    <li><b>失败即停：</b>中途掉电会留下空白或损坏记录，下次 <code>ReadMeta()</code> 返回 1/2，不会误跳半截 App。</li>
+  </ol>
 
   <h3>25.8 掉电时间线：每个时刻断电会怎样</h3>
   <div class="table-wrap">
@@ -4560,11 +4857,22 @@ return BootFlash_WriteMeta(&amp;meta);</code></pre>
   <div class="section-head"><span class="section-num">26 / FILE 06</span><h2>boot_proto.c 精读：CRC 与帧编码，和上位机对齐</h2></div>
 
   <dl class="kv">
-    <dt>文件</dt><dd><code>bootloader/Src/boot_proto.c</code>，290 行</dd>
+    <dt>文件</dt><dd><code>bootloader/Src/boot_proto.c</code>，334 行</dd>
     <dt>职责</dt><dd>协议公共层：CRC16、CRC32、UART 帧编码、串口日志。</dd>
     <dt>与硬件关系</dt><dd>不直接操作 UART/CAN 外设，只定义共享的 <code>huart1</code> 和纯函数。</dd>
     <dt>对齐对象</dt><dd><code>bootloader/tools/iap_host.py</code>：参数、字节序、CRC 范围必须逐项一致。</dd>
   </dl>
+
+  <h3>26.0 本章逻辑主线：数据怎样变成可校验的字节流</h3>
+  <ol class="steps">
+    <li><b>整包 CRC32：</b>上位机读 <code>app.bin</code>，用 zlib 同款参数算最终 CRC32。</li>
+    <li><b>单帧 CRC16：</b>每帧切片后，用 CRC16 保护 <code>CMD+LEN+PAYLOAD</code>。</li>
+    <li><b>编码上线：</b><code>BootFrame_Encode()</code> 按 <code>AA55/CMD/LEN/PAYLOAD/CRC16</code> 拼字节。</li>
+    <li><b>接收解析：</b><code>port_uart.c</code> 先找 AA55，再收 CMD/LEN/PAYLOAD，最后比较 CRC16。</li>
+    <li><b>增量累积：</b>DATA 到达 Core 后 <code>BootCrc32Update()</code> 累积，不缓存整包。</li>
+    <li><b>最终验收：</b>END 到达后 <code>BootCrc32Finish()</code>，与上位机值比较。</li>
+    <li><b>可观测性：</b>日志只用 ASCII，不会和 <code>0xAA55</code> 帧头冲突。</li>
+  </ol>
 
   <h3>26.1 为什么 CRC 有两套</h3>
   <div class="table-wrap">
@@ -4587,10 +4895,13 @@ return BootFlash_WriteMeta(&amp;meta);</code></pre>
 
     for (uint32_t i = 0; i &lt; len; i++)
     {
-        crc ^= (uint16_t)((uint16_t)data[i] &lt;&lt; 8);   /* 当前字节放高 8 位 */
+        /* 当前字节放高 8 位：CCITT-FALSE 不反射，从 MSB 开始算 */
+        crc ^= (uint16_t)((uint16_t)data[i] &lt;&lt; 8);
+
+        /* 逐位处理 8 次：最高位为 1 就左移并异或 0x1021 */
         for (uint8_t bit = 0; bit &lt; 8u; bit++)
         {
-            if ((crc &amp; 0x8000u) != 0u)               /* 最高位是 1 */
+            if ((crc &amp; 0x8000u) != 0u)
             {
                 crc = (uint16_t)((uint16_t)(crc &lt;&lt; 1) ^ 0x1021u);
             }
@@ -4619,6 +4930,9 @@ return BootFlash_WriteMeta(&amp;meta);</code></pre>
   </div>
 
   <p>为什么逐位算、不查表：一帧最大 260 字节，72 MHz 下完全跟得上；查表要多占约 512 字节 Flash，而 Boot 总共只有 16 KB，“能省则省”。这也是为什么 <code>BootCrc16()</code> 没有用任何静态表。</p>
+
+  <h4>26.2.1 逐位逻辑：为什么先异或 byte &lt;&lt; 8</h4>
+  <p>CCITT-FALSE 是“不反射”的 CRC：数据从最高位开始进入寄存器。把当前字节左移 8 位再异或，相当于把它放到 16 位寄存器的最高 8 位；随后 8 次“看最高位、左移、条件异或 0x1021”就是在逐位做模 2 除法。若改成右移和 <code>0x8408</code>，就变成反射算法，和上位机对不上。</p>
 
   <h3>26.3 CRC32：三段式与流式计算</h3>
   <div class="code-block">
@@ -4669,29 +4983,34 @@ uint32_t BootCrc32Finish(uint32_t crc)
 
   <p>三段式的意义是“不用把整包放进 RAM”：<code>s_crc</code> 保存中间值，每来一帧 DATA 就 <code>Update</code> 一次，END 时 <code>Finish</code> 得到最终值。238 KB 的 App 只占 4 字节 CRC 状态，这就是流式校验的价值。</p>
 
+  <h4>26.3.1 增量逻辑：为什么可以分多次 Update</h4>
+  <p>CRC 的本质是“把前面所有字节的余数继续往下除”，所以先算 chunk1 再算 chunk2，与一次性算 chunk1+chunk2 等价。<code>Start()</code> 只给初值 <code>0xFFFFFFFF</code>，<code>Finish()</code> 只做最后一次取反；中间值可以一直存在 4 字节变量里，不需要保存数据本身。</p>
+
   <h3>26.4 帧编码：7 字节开销从哪来</h3>
   <div class="code-block">
     <div class="code-head"><span>bootloader/Src/boot_proto.c</span><span>BootFrame_Encode</span></div>
-<pre><code>total = (uint16_t)(frame-&gt;len + 7u);   /* 2 SOF + 1 CMD + 2 LEN + payload + 2 CRC */
+<pre><code>/* 总长 = 2 SOF + 1 CMD + 2 LEN + payload + 2 CRC = len + 7 */
+total = (uint16_t)(frame-&gt;len + 7u);
 if (out_size &lt; total)
 {
-    return 0;
+    return 0;   /* 输出缓冲区不够，宁可返回 0 也不越界 */
 }
 
-out[0] = BOOT_SOF0;                       /* 0xAA */
-out[1] = BOOT_SOF1;                       /* 0x55 */
-out[2] = frame-&gt;cmd;
-out[3] = (uint8_t)(frame-&gt;len &amp; 0xFFu);  /* 小端：低字节在前 */
-out[4] = (uint8_t)((frame-&gt;len &gt;&gt; 8) &amp; 0xFFu);
+out[0] = BOOT_SOF0;                       /* 0xAA：帧头第一字节 */
+out[1] = BOOT_SOF1;                       /* 0x55：帧头第二字节 */
+out[2] = frame-&gt;cmd;                      /* 命令字参与 CRC */
+out[3] = (uint8_t)(frame-&gt;len &amp; 0xFFu);  /* LEN 小端：先低字节 */
+out[4] = (uint8_t)((frame-&gt;len &gt;&gt; 8) &amp; 0xFFu); /* 再高字节 */
 if (frame-&gt;len &gt; 0u)
 {
-    memcpy(&amp;out[5], frame-&gt;payload, frame-&gt;len);
+    memcpy(&amp;out[5], frame-&gt;payload, frame-&gt;len);  /* payload 原样拷贝 */
 }
 
-/* CRC 覆盖 CMD + LEN + PAYLOAD，不覆盖 AA55 */
+/* CRC 覆盖 CMD + LEN + PAYLOAD，不覆盖 AA55；
+ * 这样接收端可以在任意位置重新找帧头。 */
 uint16_t crc = BootCrc16(&amp;out[2], (uint32_t)frame-&gt;len + 3u);
-out[5u + frame-&gt;len] = (uint8_t)(crc &amp; 0xFFu);
-out[6u + frame-&gt;len] = (uint8_t)((crc &gt;&gt; 8) &amp; 0xFFu);</code></pre>
+out[5u + frame-&gt;len] = (uint8_t)(crc &amp; 0xFFu);        /* CRC 低字节 */
+out[6u + frame-&gt;len] = (uint8_t)((crc &gt;&gt; 8) &amp; 0xFFu); /* CRC 高字节 */</code></pre>
   </div>
 
   <p>以一条 ACK（<code>status=0</code>、<code>next_seq=8</code>）为例，编码后的字节是：</p>
@@ -4706,6 +5025,17 @@ out[6u + frame-&gt;len] = (uint8_t)((crc &gt;&gt; 8) &amp; 0xFFu);</code></pre>
   </div>
 
   <p>CRC 从偏移 2 开始算，长度是 <code>len + 3</code>（CMD 1 字节 + LEN 2 字节 + payload）。不覆盖 <code>AA55</code> 的好处是：接收端可以在任意位置重新找帧头，不需要把帧头也纳入校验；坏帧头只会导致“找不到帧”，不会导致“CRC 永远不对”。</p>
+
+  <h4>26.4.1 Encode 的逐字段逻辑</h4>
+  <ol class="steps">
+    <li><b>算总长：</b><code>len + 7</code>，先检查 <code>out_size</code>，不够就返回 0。</li>
+    <li><b>写帧头：</b><code>0xAA 0x55</code>，接收端据此从任意位置重新同步。</li>
+    <li><b>写命令：</b>1 字节 CMD，放在偏移 2，参与 CRC。</li>
+    <li><b>写长度：</b>2 字节小端，先低后高，放在偏移 3/4。</li>
+    <li><b>拷数据：</b>payload 从偏移 5 开始，长度是 <code>len</code>；len=0 时跳过。</li>
+    <li><b>算 CRC：</b>从 <code>out[2]</code> 开始，长度 <code>len+3</code>，覆盖 CMD+LEN+PAYLOAD。</li>
+    <li><b>写 CRC：</b>2 字节小端，紧跟在 payload 后面。</li>
+  </ol>
 
   <h3>26.5 日志：为什么不用 printf</h3>
   <div class="table-wrap">
